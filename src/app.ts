@@ -1,21 +1,23 @@
 import express from 'express';
-import cors from 'cors';
-import helmet from 'helmet';
-import morgan from 'morgan';
 import mongoSanitize from 'express-mongo-sanitize';
+import { securityMiddleware } from './middleware/security.js';
+import { corsMiddleware } from './middleware/cors.js';
+import { requestLogger } from './middleware/logging.js';
 import { isDatabaseConnected, verifyConnection } from './config/db.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import storesRoutes from './routes/stores.js';
+import categoriesRoutes from './routes/categories.js';
+import productsRoutes from './routes/products.js';
+import cartsRoutes from './routes/carts.js';
+import ordersRoutes from './routes/orders.js';
+import paymentsRoutes from './routes/payments.js';
+import addressesRoutes from './routes/addresses.js';
 
 export const app = express();
 
 // Security middleware
-app.use(helmet());
-app.use(
-  cors({
-    origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
-    credentials: true,
-  })
-);
+app.use(securityMiddleware());
+app.use(corsMiddleware);
 app.use(mongoSanitize());
 
 // Body parsing
@@ -23,7 +25,7 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Logging
-app.use(morgan('dev'));
+app.use(requestLogger);
 
 // Health check
 app.get('/', (_req, res) => {
@@ -52,6 +54,15 @@ app.get('/api/health', async (_req, res) => {
     });
   }
 });
+
+// API routes
+app.use('/api/stores', storesRoutes);
+app.use('/api/categories', categoriesRoutes);
+app.use('/api/products', productsRoutes);
+app.use('/api/carts', cartsRoutes);
+app.use('/api/orders', ordersRoutes);
+app.use('/api/payments', paymentsRoutes);
+app.use('/api/addresses', addressesRoutes);
 
 // Centralized error handler
 app.use(errorHandler);

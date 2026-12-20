@@ -36,6 +36,25 @@ export const errorHandler = (
     return;
   }
 
+  // MongoDB database connection errors
+  const mongoErrorNames = [
+    'MongoNetworkError',
+    'MongoServerSelectionError',
+    'MongoConnectionError',
+    'MongoTimeoutError',
+  ];
+  if (mongoErrorNames.includes(err.name)) {
+    res.status(503).json({
+      success: false,
+      error: 'Database connection error',
+      message: 'Unable to connect to the database',
+      ...(process.env.NODE_ENV === 'development' && {
+        details: err.message,
+      }),
+    });
+    return;
+  }
+
   res.status(statusCode).json({
     success: false,
     error: err.message || 'Internal server error',
