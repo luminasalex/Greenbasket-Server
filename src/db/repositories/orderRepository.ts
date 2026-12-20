@@ -20,10 +20,7 @@ export class OrderRepository extends BaseRepository<Order> {
     return this.find({ status });
   }
 
-  async findByStoreAndStatus(
-    storeId: ObjectId,
-    status: Order['status']
-  ): Promise<Order[]> {
+  async findByStoreAndStatus(storeId: ObjectId, status: Order['status']): Promise<Order[]> {
     return this.find({ storeId, status });
   }
 }

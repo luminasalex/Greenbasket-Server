@@ -8,10 +8,7 @@ export class CategoryRepository extends BaseRepository<Category> {
     super(categories());
   }
 
-  async findByStoreAndSlug(
-    storeId: ObjectId,
-    slug: string
-  ): Promise<Category | null> {
+  async findByStoreAndSlug(storeId: ObjectId, slug: string): Promise<Category | null> {
     return this.findOne({ storeId, slug });
   }
 

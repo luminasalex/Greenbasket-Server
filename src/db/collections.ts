@@ -1,9 +1,4 @@
-import {
-  Collection,
-  Db,
-  CreateIndexOptions,
-  IndexSpecification,
-} from 'mongodb';
+import { Collection, Db, CreateIndexesOptions, IndexSpecification } from 'mongodb';
 import { getDatabase } from '../config/db.js';
 import {
   Profile,
@@ -35,7 +30,7 @@ export const COLLECTIONS = {
  */
 export type IndexSpec = {
   keys: IndexSpecification;
-  options?: CreateIndexOptions;
+  options?: CreateIndexesOptions;
 };
 
 export const INDEXES: Record<keyof typeof COLLECTIONS, IndexSpec[]> = {
@@ -45,10 +40,7 @@ export const INDEXES: Record<keyof typeof COLLECTIONS, IndexSpec[]> = {
     { keys: { role: 1 } },
     { keys: { isApproved: 1 } },
   ],
-  stores: [
-    { keys: { slug: 1 }, options: { unique: true } },
-    { keys: { ownerId: 1 } },
-  ],
+  stores: [{ keys: { slug: 1 }, options: { unique: true } }, { keys: { ownerId: 1 } }],
   categories: [
     { keys: { storeId: 1, slug: 1 }, options: { unique: true } },
     { keys: { parentId: 1 } },

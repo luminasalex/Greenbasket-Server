@@ -5,9 +5,7 @@ import { INDEXES } from '../src/db/collections.js';
 async function ensureIndexes(): Promise<void> {
   const uri = process.env.MONGODB_URI;
   if (!uri || !/^mongodb(?:\+srv)?:\/\//.test(uri)) {
-    throw new Error(
-      'MONGODB_URI must be set and start with mongodb:// or mongodb+srv://'
-    );
+    throw new Error('MONGODB_URI must be set and start with mongodb:// or mongodb+srv://');
   }
 
   const dbName = process.env.MONGODB_DB_NAME || 'greenbasket';
