@@ -1,0 +1,44 @@
+import { NextFunction, Request, Response } from 'express';
+import { ZodError } from 'zod';
+
+interface ErrorResponse extends Error {
+  statusCode?: number;
+}
+
+export const errorHandler = (
+  err: ErrorResponse,
+  _req: Request,
+  res: Response,
+  _next: NextFunction
+): void => {
+  const statusCode = err.statusCode || 500;
+
+  // Zod validation errors
+  if (err instanceof ZodError) {
+    res.status(400).json({
+      success: false,
+      error: 'Validation error',
+      details: err.errors.map((e) => ({
+        path: e.path.join('.'),
+        message: e.message,
+      })),
+    });
+    return;
+  }
+
+  // MongoDB duplicate key error (code 11000)
+  if ('code' in err && (err as ErrorResponse & { code?: number }).code === 11000) {
+    res.status(409).json({
+      success: false,
+      error: 'Duplicate key error',
+      message: 'A record with this value already exists',
+    });
+    return;
+  }
+
+  res.status(statusCode).json({
+    success: false,
+    error: err.message || 'Internal server error',
+    ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
+  });
+};
