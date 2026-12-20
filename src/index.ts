@@ -1,5 +1,5 @@
 import { createServer } from 'http';
-import { connectToDatabase, closeDatabase } from './config/db.js';
+import { connectToDatabase, closeDatabase, verifyConnection } from './config/db.js';
 import { app } from './app.js';
 
 const PORT = Number(process.env.PORT) || 4000;
@@ -8,16 +8,13 @@ async function start() {
   try {
     const mongoUri = process.env.MONGODB_URI;
     if (!mongoUri || !/^mongodb(?:\+srv)?:\/\//.test(mongoUri)) {
-      throw new Error(
-        'MONGODB_URI must be set and start with mongodb:// or mongodb+srv://'
-      );
+      throw new Error('MONGODB_URI must be set and start with mongodb:// or mongodb+srv://');
     }
 
-    await connectToDatabase(
-      mongoUri,
-      process.env.MONGODB_DB_NAME || 'greenbasket'
-    );
-    console.log('MongoDB connected successfully');
+    const dbName = process.env.MONGODB_DB_NAME || 'greenbasket';
+    await connectToDatabase(mongoUri, dbName);
+    await verifyConnection();
+    console.log(`MongoDB connected and verified (database: ${dbName})`);
 
     const server = createServer(app);
 
