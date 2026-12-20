@@ -1,0 +1,42 @@
+{
+  "name": "greenbasket-server",
+  "version": "1.0.0",
+  "description": "GreenBasket Express.js backend with MongoDB Atlas and Better Auth",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "lint": "eslint .",
+    "type-check": "tsc --noEmit",
+    "db:ensure-indexes": "tsx scripts/ensureIndexes.ts"
+  },
+  "dependencies": {
+    "@better-auth/mongo-adapter": "^1.7.7",
+    "better-auth": "^1.7.7",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "express-mongo-sanitize": "^2.2.0",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "mongodb": "^6.12.0",
+    "morgan": "^1.10.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/express-mongo-sanitize": "^2.2.0",
+    "@types/morgan": "^1.9.9",
+    "@types/node": "^22.13.0",
+    "eslint": "^9.19.0",
+    "eslint-config-prettier": "^9.1.0",
+    "prettier": "^3.4.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
