@@ -6,10 +6,18 @@ const PORT = Number(process.env.PORT) || 4000;
 
 async function start() {
   try {
+    const mongoUri = process.env.MONGODB_URI;
+    if (!mongoUri || !/^mongodb(?:\+srv)?:\/\//.test(mongoUri)) {
+      throw new Error(
+        'MONGODB_URI must be set and start with mongodb:// or mongodb+srv://'
+      );
+    }
+
     await connectToDatabase(
-      process.env.MONGODB_URI || '',
+      mongoUri,
       process.env.MONGODB_DB_NAME || 'greenbasket'
     );
+    console.log('MongoDB connected successfully');
 
     const server = createServer(app);
 

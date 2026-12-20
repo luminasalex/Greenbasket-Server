@@ -25,6 +25,10 @@ app.use(express.urlencoded({ extended: true }));
 app.use(morgan('dev'));
 
 // Health check
+app.get('/', (_req, res) => {
+  res.json({ success: true, message: 'GreenBasket server is running' });
+});
+
 app.get('/api/health', (_req, res) => {
   res.json({ success: true, message: 'Server is healthy' });
 });
