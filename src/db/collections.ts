@@ -1,4 +1,9 @@
-import { Collection, Db } from 'mongodb';
+import {
+  Collection,
+  Db,
+  CreateIndexOptions,
+  IndexSpecification,
+} from 'mongodb';
 import { getDatabase } from '../config/db.js';
 import {
   Profile,
@@ -22,6 +27,56 @@ export const COLLECTIONS = {
   payments: 'payments',
   addresses: 'addresses',
 } as const;
+
+/**
+ * Index declaration for each collection.
+ * Declared once here and applied via scripts/ensureIndexes.ts.
+ * `payments.orderId` is intentionally NOT unique to support payment retries.
+ */
+export type IndexSpec = {
+  keys: IndexSpecification;
+  options?: CreateIndexOptions;
+};
+
+export const INDEXES: Record<keyof typeof COLLECTIONS, IndexSpec[]> = {
+  profiles: [
+    { keys: { betterAuthId: 1 }, options: { unique: true } },
+    { keys: { email: 1 }, options: { unique: true } },
+    { keys: { role: 1 } },
+    { keys: { isApproved: 1 } },
+  ],
+  stores: [
+    { keys: { slug: 1 }, options: { unique: true } },
+    { keys: { ownerId: 1 } },
+  ],
+  categories: [
+    { keys: { storeId: 1, slug: 1 }, options: { unique: true } },
+    { keys: { parentId: 1 } },
+  ],
+  products: [
+    { keys: { slug: 1 }, options: { unique: true } },
+    { keys: { storeId: 1 } },
+    { keys: { categoryId: 1 } },
+    { keys: { stock: 1 } },
+    { keys: { isActive: 1 } },
+    { keys: { unit: 1 } },
+    { keys: { name: 'text', description: 'text' } },
+  ],
+  carts: [{ keys: { userId: 1 }, options: { unique: true } }],
+  orders: [
+    { keys: { userId: 1 } },
+    { keys: { storeId: 1 } },
+    { keys: { status: 1 } },
+    { keys: { paymentStatus: 1 } },
+  ],
+  payments: [
+    { keys: { transactionId: 1 }, options: { unique: true, sparse: true } },
+    // orderId intentionally NOT unique — allows multiple payment attempts per order
+    { keys: { orderId: 1 } },
+    { keys: { status: 1 } },
+  ],
+  addresses: [{ keys: { userId: 1 } }],
+};
 
 /**
  * Return the connected database instance.
