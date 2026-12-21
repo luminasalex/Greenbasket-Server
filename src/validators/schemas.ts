@@ -106,28 +106,38 @@ export type CategoryInput = z.infer<typeof categorySchema>;
 // Product
 // ---------------------------------------------------------------------------
 
-export const productSchema = z.object({
-  name: z.string({ error: 'Name is required' }).min(1, 'Name must not be empty'),
-  slug: z.string({ error: 'Slug is required' }).min(1, 'Slug must not be empty'),
-  description: z.string().optional(),
-  price: z.number({ error: 'Price is required' }).min(0, 'Price must be non-negative'),
-  comparePrice: z.number().min(0, 'comparePrice must be non-negative').optional(),
-  discountPrice: z.number().min(0, 'discountPrice must be non-negative').optional(),
-  stock: z
-    .number({ error: 'Stock is required' })
-    .int('Stock must be an integer')
-    .min(0, 'Stock must be non-negative'),
-  sku: z.string().optional(),
-  unit: z.enum(['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'] as const, {
-    error: 'Unit is required',
-  }),
-  categoryId: ObjectIdSchema.optional(),
-  storeId: ObjectIdSchema,
-  images: z.array(ImageUrlSchema).default([]),
-  isActive: z.boolean({ error: 'isActive is required' }),
-  isFeatured: z.boolean({ error: 'isFeatured is required' }),
-  weight: z.number().min(0, 'Weight must be non-negative').optional(),
-});
+export const productSchema = z
+  .object({
+    name: z.string({ error: 'Name is required' }).min(1, 'Name must not be empty'),
+    slug: z.string({ error: 'Slug is required' }).min(1, 'Slug must not be empty'),
+    description: z.string().optional(),
+    price: z.number({ error: 'Price is required' }).min(0, 'Price must be non-negative'),
+    comparePrice: z.number().min(0, 'comparePrice must be non-negative').optional(),
+    discountPrice: z.number().min(0, 'discountPrice must be non-negative').optional(),
+    stock: z
+      .number({ error: 'Stock is required' })
+      .int('Stock must be an integer')
+      .min(0, 'Stock must be non-negative'),
+    sku: z.string().optional(),
+    unit: z.enum(['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'] as const, {
+      error: 'Unit is required',
+    }),
+    categoryId: ObjectIdSchema.optional(),
+    storeId: ObjectIdSchema,
+    images: z.array(ImageUrlSchema).default([]),
+    isActive: z.boolean({ error: 'isActive is required' }),
+    isFeatured: z.boolean({ error: 'isFeatured is required' }),
+    weight: z.number().min(0, 'Weight must be non-negative').optional(),
+  })
+  .superRefine((product, context) => {
+    if (product.discountPrice !== undefined && product.discountPrice > product.price) {
+      context.addIssue({
+        code: 'custom',
+        path: ['discountPrice'],
+        message: 'discountPrice must not exceed price',
+      });
+    }
+  });
 
 export type ProductInput = z.infer<typeof productSchema>;
 

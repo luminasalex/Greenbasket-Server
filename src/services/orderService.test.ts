@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ObjectId } from 'mongodb';
+import { Product } from '../types/database.js';
+import { productSchema } from '../validators/schemas.js';
+import { ServiceError } from './serviceError.js';
+import { calculateOrderPrices, normalizeOrderItems } from './orderService.js';
+
+function createProduct(
+  id: ObjectId,
+  storeId: ObjectId,
+  price: number,
+  discountPrice?: number
+): Product {
+  const now = new Date();
+  return {
+    _id: id,
+    name: 'Test product',
+    slug: `test-${id.toHexString()}`,
+    price,
+    ...(discountPrice !== undefined ? { discountPrice } : {}),
+    stock: 10,
+    unit: 'piece',
+    storeId,
+    images: ['https://images.example.com/product.png'],
+    isActive: true,
+    isFeatured: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+test('normalizes duplicate product lines and discards client price fields', () => {
+  const productId = new ObjectId();
+  const clientItems = [
+    { productId, quantity: 1, priceAtAdd: 0 },
+    { productId: new ObjectId(productId.toHexString()), quantity: 2, priceAtAdd: 0 },
+  ];
+
+  assert.deepEqual(normalizeOrderItems(clientItems), [{ productId, quantity: 3 }]);
+});
+
+test('calculates totals from database prices and splits items by store', () => {
+  const storeOne = new ObjectId();
+  const storeTwo = new ObjectId();
+  const firstProductId = new ObjectId();
+  const secondProductId = new ObjectId();
+  const productsById = new Map([
+    [firstProductId.toHexString(), createProduct(firstProductId, storeOne, 10)],
+    [secondProductId.toHexString(), createProduct(secondProductId, storeTwo, 20)],
+  ]);
+  const items = [
+    { productId: firstProductId, quantity: 1 },
+    { productId: secondProductId, quantity: 1 },
+  ];
+
+  const result = calculateOrderPrices(items, productsById);
+
+  assert.equal(result.priceCalc.subtotal, 30);
+  assert.equal(result.priceCalc.tax, 1.5);
+  assert.equal(result.priceCalc.shippingFee, 5);
+  assert.equal(result.priceCalc.discount, 0);
+  assert.equal(result.itemsByStore.size, 2);
+  const storeTotals = [...result.itemsByStore.values()].map(
+    (group) => calculateOrderPrices(group.items, productsById).priceCalc.total
+  );
+  assert.deepEqual(storeTotals, [15.5, 26]);
+});
+
+test('rejects invalid quantities before any order calculation', () => {
+  assert.throws(
+    () => normalizeOrderItems([{ productId: new ObjectId(), quantity: 0 }]),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 400
+  );
+});
+
+test('applies database discount prices and rejects discounts above the listed price', () => {
+  const storeId = new ObjectId();
+  const productId = new ObjectId();
+  const product = createProduct(productId, storeId, 10, 8);
+  const result = calculateOrderPrices(
+    [{ productId, quantity: 2 }],
+    new Map([[productId.toHexString(), product]])
+  );
+
+  assert.deepEqual(result.priceCalc, {
+    subtotal: 20,
+    tax: 0.8,
+    shippingFee: 5,
+    discount: 4,
+    total: 21.8,
+  });
+
+  const productInput = {
+    name: 'Test product',
+    slug: 'test-product',
+    price: 10,
+    discountPrice: 8,
+    stock: 10,
+    unit: 'piece',
+    storeId: '507f1f77bcf86cd799439011',
+    images: ['https://images.example.com/product.png'],
+    isActive: true,
+    isFeatured: false,
+  };
+  assert.equal(productSchema.safeParse(productInput).success, true);
+  assert.equal(productSchema.safeParse({ ...productInput, discountPrice: 11 }).success, false);
+  assert.equal(
+    productSchema.safeParse({
+      ...productInput,
+      images: ['data:image/png;base64,abc'],
+    }).success,
+    false
+  );
+});

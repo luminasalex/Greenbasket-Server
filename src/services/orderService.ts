@@ -1,44 +1,24 @@
-/**
- * Order service — server-side price calculation, multi-store order splitting,
- * inventory deduction, and MongoDB ClientSession transactions.
- *
- * Rules (from implementation plan §6.9, §6.11):
- * - Never trust client-provided prices, totals, discounts, or stock.
- * - Prices are recalculated from product `price` field at order time.
- * - Multi-store carts are split into one Order per distinct `storeId`.
- * - Inventory is deducted atomically inside a ClientSession transaction.
- * - Payment records are created per order; COD and SSLCommerz supported.
- * - Order status workflow: pending → confirmed → processing → ready_for_delivery → out_for_delivery → delivered
- * - Customers can cancel orders in `pending` or `confirmed` state.
- * - Duplicate-payment prevention: unique index on `Payment.transactionId` (sparse).
- */
-
-import { ObjectId, ClientSession } from 'mongodb';
+import { ClientSession, ObjectId } from 'mongodb';
 import {
-  products,
+  carts,
+  getMongoClient,
   orders,
   payments,
-  carts,
-  getDatabase,
-  getMongoClient,
+  products,
+  profiles,
+  stores,
 } from '../db/collections.js';
-import {
-  Product,
-  CartItem,
-  Order,
-  OrderItem,
-  Payment,
-  PaymentProvider,
-  OrderStatus,
-  PaymentStatus,
-} from '../types/database.js';
-import { checkStock, deductStock, addStock } from './productService.js';
-import { sendError, sendSuccess } from '../lib/response.js';
+import { Cart, Order, OrderItem, Payment, PaymentProvider, Product } from '../types/database.js';
+import { getCustomerProfile } from './customerService.js';
+import { addStock, deductStock } from './productService.js';
+import { ServiceError } from './serviceError.js';
+import { positiveInteger, toObjectId } from './serviceValidation.js';
 
-/**
- * Recalculate order prices from current product prices.
- * The client may send discounted prices, but we always recalculate from DB.
- */
+export interface OrderLine {
+  productId: ObjectId;
+  quantity: number;
+}
+
 export interface OrderPriceCalculation {
   subtotal: number;
   tax: number;
@@ -47,334 +27,383 @@ export interface OrderPriceCalculation {
   total: number;
 }
 
+export interface StoreOrderGroup {
+  storeId: ObjectId;
+  items: OrderLine[];
+}
+
+function getDiscountCents(product: Product, priceCents: number): number {
+  if (product.discountPrice === undefined) return 0;
+  if (
+    !Number.isFinite(product.discountPrice) ||
+    product.discountPrice < 0 ||
+    product.discountPrice > product.price
+  ) {
+    throw new ServiceError(
+      `Product ${product._id?.toHexString() ?? ''} has an invalid discount price`,
+      500
+    );
+  }
+  return Math.max(0, priceCents - Math.round(product.discountPrice * 100));
+}
+
 /**
- * Calculate order prices based on cart items and current product prices.
- * Returns price breakdown and a map of storeId → items for multi-store splitting.
+ * Validate and combine duplicate product lines. Client price fields are discarded.
  */
-export function calculateOrderPrices(
-  items: { productId: ObjectId; quantity: number }[],
-  productsMap: Map<ObjectId, Product>
-): {
-  priceCalc: OrderPriceCalculation;
-  itemsByStore: Map<ObjectId, Array<{ productId: ObjectId; quantity: number }>>;
-} {
-  let subtotal = 0;
-  const itemsByStore = new Map<ObjectId, Array<{ productId: ObjectId; quantity: number }>>();
-
-  for (const item of items) {
-    const product = productsMap.get(item.productId);
-    if (!product) {
-      continue;
-    }
-    const itemTotal = product.price * item.quantity;
-    subtotal += itemTotal;
-
-    if (!itemsByStore.has(product.storeId)) {
-      itemsByStore.set(product.storeId, []);
-    }
-    itemsByStore.get(product.storeId)!.push({
-      productId: item.productId,
-      quantity: item.quantity,
-    });
+export function normalizeOrderItems(
+  items: readonly { productId: ObjectId | string; quantity: number }[]
+): OrderLine[] {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new ServiceError('At least one cart item is required', 400);
   }
 
-  // Tax: 5% of subtotal (greenbasket default)
-  const tax = Math.round(subtotal * 0.05 * 100) / 100;
+  const grouped = new Map<string, OrderLine>();
+  for (const item of items) {
+    if (!item || typeof item !== 'object') {
+      throw new ServiceError('Cart item is invalid', 400);
+    }
+    const productId = toObjectId(item.productId, 'Product ID');
+    const quantity = positiveInteger(item.quantity);
+    const key = productId.toHexString();
+    const existing = grouped.get(key);
+    const nextQuantity = (existing?.quantity ?? 0) + quantity;
+    if (!Number.isSafeInteger(nextQuantity)) {
+      throw new ServiceError('Requested quantity is too large', 400);
+    }
+    grouped.set(key, { productId, quantity: nextQuantity });
+  }
+  return [...grouped.values()];
+}
 
-  // Shipping fee: fixed per order (greenbasket default)
-  const shippingFee = 5.0;
+/**
+ * Calculate one store order using current product prices, 5% tax, and fixed $5 shipping.
+ */
+export function calculateOrderPrices(
+  items: readonly OrderLine[],
+  productsById: ReadonlyMap<string, Product>
+): {
+  priceCalc: OrderPriceCalculation;
+  itemsByStore: Map<string, StoreOrderGroup>;
+} {
+  if (items.length === 0) {
+    throw new ServiceError('At least one order item is required', 400);
+  }
 
-  // Discount: 0 (not implemented in this stage)
-  const discount = 0;
+  let subtotalCents = 0;
+  let discountCents = 0;
+  const itemsByStore = new Map<string, StoreOrderGroup>();
 
-  // Total
-  const total = subtotal + tax + shippingFee - discount;
+  for (const item of items) {
+    const productId = toObjectId(item.productId, 'Product ID');
+    const quantity = positiveInteger(item.quantity);
+    const product = productsById.get(productId.toHexString());
+    if (!product) {
+      throw new ServiceError(`Product ${productId.toHexString()} was not found`, 404);
+    }
+    if (!Number.isFinite(product.price) || product.price < 0) {
+      throw new ServiceError(
+        `Product ${product._id?.toHexString() ?? ''} has an invalid price`,
+        500
+      );
+    }
 
+    const unitPriceCents = Math.round(product.price * 100);
+    subtotalCents += unitPriceCents * quantity;
+    discountCents += getDiscountCents(product, unitPriceCents) * quantity;
+    if (!Number.isSafeInteger(subtotalCents)) {
+      throw new ServiceError('Order total exceeds the supported amount', 400);
+    }
+
+    const storeKey = product.storeId.toHexString();
+    const storeGroup = itemsByStore.get(storeKey) ?? { storeId: product.storeId, items: [] };
+    storeGroup.items.push({ productId, quantity });
+    itemsByStore.set(storeKey, storeGroup);
+  }
+
+  const taxCents = Math.round((subtotalCents - discountCents) * 0.05);
+  const shippingCents = 500;
+  const totalCents = subtotalCents + taxCents + shippingCents - discountCents;
+  if (!Number.isSafeInteger(totalCents)) {
+    throw new ServiceError('Order total exceeds the supported amount', 400);
+  }
   return {
     priceCalc: {
-      subtotal: Math.round(subtotal * 100) / 100,
-      tax: Math.round(tax * 100) / 100,
-      shippingFee: Math.round(shippingFee * 100) / 100,
-      discount,
-      total: Math.round(total * 100) / 100,
+      subtotal: subtotalCents / 100,
+      tax: taxCents / 100,
+      shippingFee: shippingCents / 100,
+      discount: discountCents / 100,
+      total: totalCents / 100,
     },
     itemsByStore,
   };
 }
 
 /**
- * Place an order (single store or multi-store split) using a MongoDB ClientSession transaction.
- *
- * For multi-store carts, one Order document is created per distinct `storeId`.
- * Inventory is deducted atomically. Payment records are created per order.
- *
- * @param userId The authenticated user's profile ID.
- * @param cartItems The user's cart items.
- * @param address Delivery address record.
- * @param paymentProvider 'sslcommerz' or 'cod'.
- * @param session Optional existing ClientSession (caller manages transaction).
- * @returns Object with `orders` (created Order documents) and `paymentIds` (created Payment IDs).
- * @throws {Error} if stock is insufficient for any item.
+ * Create one order/payment per store and deduct stock in a MongoDB transaction.
  */
 export async function placeOrderTransaction(
   userId: ObjectId,
-  cartItems: CartItem[],
+  cartItems: readonly { productId: ObjectId | string; quantity: number }[],
   address: Record<string, unknown>,
   paymentProvider: PaymentProvider,
-  session?: ClientSession
-): Promise<{
-  orders: Order[];
-  paymentIds: ObjectId[];
-}> {
-  // Resolve product information
-  const productMap = new Map<ObjectId, Product>();
-  const productPromises = cartItems.map((item) =>
-    products().findOne({ _id: item.productId }).then((p) => {
-      if (p) productMap.set(item.productId, p);
-    })
-  );
-  await Promise.all(productPromises);
-
-  // Validate stock for all products before starting transaction
-  const stockCheck = await checkStock(
-    cartItems.map((item) => ({
-      productId: item.productId,
-      quantity: item.quantity,
-    }))
-  );
-
-  // Check if any item has insufficient stock
-  const insufficientItems = stockCheck.filter((s) => !s.sufficient);
-  if (insufficientItems.length > 0) {
-    const errorMessages = insufficientItems
-      .map((s) => `Product ID ${s.productId.toString()}: ${s.error || 'insufficient stock'}`)
-      .join(', ');
-    throw new Error(`Insufficient stock for: ${errorMessages}`);
+  session?: ClientSession,
+  expectedCart?: Pick<Cart, 'items' | 'updatedAt'>
+): Promise<{ orders: Order[]; paymentIds: ObjectId[] }> {
+  await getCustomerProfile(userId);
+  if (paymentProvider !== 'sslcommerz' && paymentProvider !== 'cod') {
+    throw new ServiceError('Invalid payment provider', 400);
+  }
+  if (!address || typeof address !== 'object' || Array.isArray(address)) {
+    throw new ServiceError('A valid delivery address is required', 400);
   }
 
-  // If no session provided, start a new one using the MongoClient
-  let sessionObj: ClientSession | undefined;
-  let transactionStarted = false;
-
-  if (!session) {
-    const client = getMongoClient();
-    if (!client) {
-      throw new Error('MongoDB client not connected');
-    }
-    sessionObj = await client.startSession();
-    sessionObj.startTransaction();
-    transactionStarted = true;
+  const normalizedItems = normalizeOrderItems(cartItems);
+  const client = getMongoClient();
+  if (!session && !client) {
+    throw new ServiceError('MongoDB client not connected', 503);
   }
+  const activeSession = session ?? client!.startSession();
+  const shouldManageTransaction = !activeSession.inTransaction();
+  const ownsSession = !session;
 
   try {
-    const createdOrders: Order[] = [];
-    const createdPaymentIds: ObjectId[] = [];
+    if (shouldManageTransaction) activeSession.startTransaction();
 
-    // Group items by storeId from product map
-    const itemsByStore = new Map<ObjectId, Array<{ productId: ObjectId; quantity: number }>>();
-    for (const item of cartItems) {
-      const product = productMap.get(item.productId);
-      if (!product) continue;
-      if (!itemsByStore.has(product.storeId)) {
-        itemsByStore.set(product.storeId, []);
+    const productIds = normalizedItems.map((item) => item.productId);
+    const productList = await products()
+      .find({ _id: { $in: productIds } }, { session: activeSession })
+      .toArray();
+    const productsById = new Map(
+      productList.map((product) => [product._id!.toHexString(), product])
+    );
+
+    for (const item of normalizedItems) {
+      const product = productsById.get(item.productId.toHexString());
+      if (!product) {
+        throw new ServiceError(`Product ${item.productId.toHexString()} was not found`, 404);
       }
-      itemsByStore.get(product.storeId)!.push({
-        productId: item.productId,
-        quantity: item.quantity,
-      });
+      if (!product.isActive) {
+        throw new ServiceError(`${product.name} is no longer available`, 409);
+      }
+      if (item.quantity > product.stock) {
+        throw new ServiceError(`Insufficient stock for ${product.name}`, 409);
+      }
     }
 
-    // Process each store group
-    for (const [storeId, storeItems] of itemsByStore) {
-      // Calculate prices for this store's items
-      const calcItems = storeItems.map((si) => ({
-        productId: si.productId,
-        quantity: si.quantity,
-      }));
-      const priceCalc = calculateOrderPrices(calcItems, productMap).priceCalc;
+    const { itemsByStore } = calculateOrderPrices(normalizedItems, productsById);
+    const storeIds = [...itemsByStore.values()].map(({ storeId }) => storeId);
+    const activeStores = await stores()
+      .find({ _id: { $in: storeIds }, isActive: true }, { session: activeSession })
+      .toArray();
+    const activeStoresById = new Map(
+      activeStores.map((store) => [store._id!.toHexString(), store])
+    );
 
-      // Create Order items from product data
-      const orderItems: OrderItem[] = storeItems.map((si) => {
-        const product = productMap.get(si.productId);
-        if (!product) return {
-          productId: si.productId,
-          name: '',
-          slug: '',
-          quantity: si.quantity,
-          price: 0,
-          total: 0,
-        };
+    for (const group of itemsByStore.values()) {
+      const store = activeStoresById.get(group.storeId.toHexString());
+      if (!store) {
+        throw new ServiceError('A store in this cart is no longer active', 409);
+      }
+      if (paymentProvider === 'cod' && !store.acceptsCod) {
+        throw new ServiceError(`${store.name} does not accept cash on delivery`, 400);
+      }
+    }
+
+    const createdOrders: Order[] = [];
+    const createdPaymentIds: ObjectId[] = [];
+    const now = new Date();
+
+    for (const group of itemsByStore.values()) {
+      const { priceCalc } = calculateOrderPrices(group.items, productsById);
+      const orderItems: OrderItem[] = group.items.map((item) => {
+        const product = productsById.get(item.productId.toHexString())!;
+        const unitPrice = Math.round(product.price * 100) / 100;
         return {
-          productId: si.productId,
+          productId: item.productId,
           name: product.name,
           slug: product.slug,
-          quantity: si.quantity,
-          price: product.price,
-          total: product.price * si.quantity,
+          quantity: item.quantity,
+          price: unitPrice,
+          total: Math.round(unitPrice * item.quantity * 100) / 100,
         };
       });
 
-      // Create the Order document
-      const order: Order = {
-        _id: undefined,
+      const order: Omit<Order, '_id'> = {
         userId,
-        storeId,
+        storeId: group.storeId,
         items: orderItems,
-        subtotal: priceCalc.subtotal,
-        tax: priceCalc.tax,
-        shippingFee: priceCalc.shippingFee,
-        discount: priceCalc.discount,
-        total: priceCalc.total,
-        status: 'pending' as OrderStatus,
-        paymentStatus: 'pending' as PaymentStatus,
+        ...priceCalc,
+        status: 'pending',
+        paymentStatus: 'pending',
         paymentProvider,
-        paymentId: undefined,
         address,
-        cartClearedAt: undefined,
-        createdAt: new Date(),
-        updatedAt: new Date(),
+        createdAt: now,
+        updatedAt: now,
       };
+      const orderResult = await orders().insertOne(order, { session: activeSession });
+      const orderId = orderResult.insertedId;
 
-      const orderResult = await orders().insertOne(order, { session });
-      const createdOrderId = orderResult.insertedId as ObjectId;
-      const createdOrder: Order = {
-        ...order,
-        _id: createdOrderId,
-      };
-      createdOrders.push(createdOrder);
-
-      // Create Payment document
-      const payment: Payment = {
-        _id: undefined,
-        orderId: createdOrderId,
+      const payment: Omit<Payment, '_id'> = {
+        orderId,
         userId,
         amount: priceCalc.total,
         currency: 'USD',
-        status: 'pending' as PaymentStatus,
+        status: 'pending',
         provider: paymentProvider,
-        transactionId: undefined,
-        valId: undefined,
-        cardType: undefined,
-        cardBrand: undefined,
-        storeAmount: undefined,
-        gatewayResponse: undefined,
-        createdAt: new Date(),
-        updatedAt: new Date(),
+        createdAt: now,
+        updatedAt: now,
       };
+      const paymentResult = await payments().insertOne(payment, { session: activeSession });
+      const linkedOrder = await orders().updateOne(
+        { _id: orderId, userId },
+        { $set: { paymentId: paymentResult.insertedId } },
+        { session: activeSession }
+      );
+      if (linkedOrder.matchedCount !== 1) {
+        throw new ServiceError('Could not link payment to order', 500);
+      }
 
-      const paymentResult = await payments().insertOne(payment, { session });
-      const paymentId = paymentResult.insertedId as ObjectId;
-      createdPaymentIds.push(paymentId);
+      createdOrders.push({
+        ...order,
+        _id: orderId,
+        paymentId: paymentResult.insertedId,
+      });
+      createdPaymentIds.push(paymentResult.insertedId);
     }
 
-    // Deduct inventory for all products involved
-    for (const item of cartItems) {
-      const product = productMap.get(item.productId);
-      if (product) {
-        await deductStock(item.productId, item.quantity);
+    for (const item of normalizedItems) {
+      const deduction = await deductStock(item.productId, item.quantity, activeSession);
+      if (!deduction.success) {
+        throw new ServiceError(
+          deduction.error ?? 'Stock changed during checkout; please retry',
+          409
+        );
       }
     }
 
-    // Clear the user's cart
-    await carts().deleteOne({ userId }, { session });
-
-    // Commit the transaction if we started it
-    if (transactionStarted && sessionObj) {
-      await sessionObj.commitTransaction();
-      await sessionObj.endSession();
+    if (expectedCart) {
+      const deletion = await carts().deleteOne(
+        { userId, items: expectedCart.items, updatedAt: expectedCart.updatedAt },
+        { session: activeSession }
+      );
+      if (deletion.deletedCount !== 1) {
+        throw new ServiceError('Cart changed during checkout; please retry', 409);
+      }
+    } else {
+      await carts().deleteOne({ userId }, { session: activeSession });
     }
 
-    return {
-      orders: createdOrders,
-      paymentIds: createdPaymentIds,
-    };
+    if (createdOrders.length !== createdPaymentIds.length) {
+      throw new ServiceError('Checkout payment allocation failed', 500);
+    }
+
+    if (shouldManageTransaction) await activeSession.commitTransaction();
+    return { orders: createdOrders, paymentIds: createdPaymentIds };
   } catch (error) {
-    // Abort the transaction on any failure
-    const abortSession = session || (await getMongoClient()?.startSession());
-    if (abortSession) {
-      await abortSession.abortTransaction();
-      await abortSession.endSession();
+    if (shouldManageTransaction && activeSession.inTransaction()) {
+      await activeSession.abortTransaction();
     }
     throw error;
+  } finally {
+    if (ownsSession) await activeSession.endSession();
   }
 }
 
-/**
- * Cancel an order (customer-initiated).
- * Only orders in `pending` or `confirmed` state can be cancelled.
- * Stock is refunded (incremented) upon cancellation.
- */
 export async function cancelOrder(
-  orderId: ObjectId,
+  orderId: ObjectId | string,
   userId: ObjectId
 ): Promise<{
-  success: boolean;
-  order: Order | undefined;
+  success: true;
+  order: Order;
   refundedItems: Array<{ productId: ObjectId; quantity: number }>;
-}> | { error: string; status: number } {
-  const pid = typeof orderId === 'string' ? new ObjectId(orderId) : orderId;
+}> {
+  await getCustomerProfile(userId);
+  const id = toObjectId(orderId, 'Order ID');
+  const client = getMongoClient();
+  if (!client) throw new ServiceError('MongoDB client not connected', 503);
+  const session = client.startSession();
 
-  // Find the order by ID and verify ownership
-  const order = await orders().findOne({ _id: pid, userId });
-  if (!order) {
-    return { error: 'Order not found', status: 404 };
-  }
-
-  // Only allow cancellation in pending or confirmed state
-  const allowedStates: OrderStatus[] = ['pending', 'confirmed'];
-  if (!allowedStates.includes(order.status as OrderStatus)) {
-    return { error: 'Order cannot be cancelled in current state', status: 400 };
-  }
-
-  // Refund stock for all items in the order
-  const refundedItems: Array<{ productId: ObjectId; quantity: number }> = [];
-  for (const item of order.items) {
-    const product = await products().findOne({ _id: item.productId });
-    if (product) {
-      await addStock(item.productId, item.quantity);
-      refundedItems.push({
-        productId: item.productId,
-        quantity: item.quantity,
-      });
+  try {
+    session.startTransaction();
+    const order = await orders().findOne({ _id: id, userId }, { session });
+    if (!order) throw new ServiceError('Order not found', 404);
+    if (!['pending', 'confirmed'].includes(order.status) || order.paymentStatus === 'paid') {
+      throw new ServiceError('Order cannot be cancelled in its current state', 409);
     }
-  }
 
-  // Update order status to cancelled
-  await orders().updateOne(
-    { _id: pid },
-    {
-      $set: {
-        status: 'cancelled' as OrderStatus,
-        updatedAt: new Date(),
+    const update = await orders().updateOne(
+      {
+        _id: id,
+        userId,
+        status: { $in: ['pending', 'confirmed'] },
+        paymentStatus: { $ne: 'paid' },
       },
+      { $set: { status: 'cancelled', updatedAt: new Date() } },
+      { session }
+    );
+    if (update.matchedCount !== 1) {
+      throw new ServiceError('Order changed while cancellation was processing', 409);
     }
-  );
 
-  return {
-    success: true,
-    order: { ...order, status: 'cancelled' as OrderStatus } as Order,
-    refundedItems,
-  };
+    const refundedItems: Array<{ productId: ObjectId; quantity: number }> = [];
+    for (const item of order.items) {
+      const quantity = positiveInteger(item.quantity, 'Stored order quantity');
+      const restored = await addStock(item.productId, quantity, session);
+      if (!restored) {
+        throw new ServiceError(`Product ${item.productId.toHexString()} no longer exists`, 409);
+      }
+      refundedItems.push({ productId: item.productId, quantity });
+    }
+
+    await session.commitTransaction();
+    return {
+      success: true,
+      order: { ...order, status: 'cancelled', updatedAt: new Date() },
+      refundedItems,
+    };
+  } catch (error) {
+    if (session.inTransaction()) await session.abortTransaction();
+    throw error;
+  } finally {
+    await session.endSession();
+  }
 }
 
-/**
- * Get order by ID for a specific user (ownership enforced).
- */
-export async function getOrderById(userId: ObjectId, orderId: ObjectId): Promise<Order | null> {
-  const pid = typeof orderId === 'string' ? new ObjectId(orderId) : orderId;
-  return orders().findOne({ _id: pid, userId });
+export async function getOrderById(
+  userId: ObjectId,
+  orderId: ObjectId | string
+): Promise<Order | null> {
+  await getCustomerProfile(userId);
+  return orders().findOne({ _id: toObjectId(orderId, 'Order ID'), userId });
 }
 
-/**
- * Get orders by user ID (order history).
- */
 export async function getOrdersByUser(userId: ObjectId): Promise<Order[]> {
+  await getCustomerProfile(userId);
   return orders().find({ userId }).sort({ createdAt: -1 }).toArray();
 }
 
 /**
- * Get orders by store ID (for store managers).
+ * Store managers are scoped to the store assigned to their server-side profile.
  */
-export async function getOrdersByStore(storeId: ObjectId): Promise<Order[]> {
-  return orders().find({ storeId }).sort({ createdAt: -1 }).toArray();
+export async function getOrdersByStore(managerProfileId: ObjectId): Promise<Order[]> {
+  const manager = await profiles().findOne({
+    _id: managerProfileId,
+    role: 'store_manager',
+    isActive: true,
+    isApproved: true,
+  });
+  if (!manager) {
+    throw new ServiceError('Approved store manager profile required', 403);
+  }
+  if (!manager.storeId) {
+    throw new ServiceError('No store is assigned to this manager', 404);
+  }
+  const store = await stores().findOne({
+    _id: manager.storeId,
+    ownerId: managerProfileId,
+  });
+  if (!store?._id) {
+    throw new ServiceError('No active store is assigned to this manager', 404);
+  }
+  return orders().find({ storeId: store._id }).sort({ createdAt: -1 }).toArray();
 }

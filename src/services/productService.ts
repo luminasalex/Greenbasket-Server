@@ -1,305 +1,352 @@
-/**
- * Product service — search, filtering, and stock checks.
- *
- * Rules:
- * - Never trust client-provided prices/discounts/stock; recalculate from DB.
- * - Only query fields that are safe; enforce `isActive: true` by default.
- * - Unit-aware price/stock logic lives here; controllers only delegate.
- */
+import { ClientSession, Filter, ObjectId } from 'mongodb';
+import { categories, products, profiles, stores } from '../db/collections.js';
+import { Product, ProductUnit } from '../types/database.js';
+import { ServiceError } from './serviceError.js';
+import { nonNegativeInteger, positiveInteger, toObjectId } from './serviceValidation.js';
 
-import { ObjectId } from 'mongodb';
-import { products } from '../db/collections.js';
-import { Product } from '../types/database.js';
-import { NonNegativeIntSchema, NonNegativeNumberSchema } from '../validators/schemas.js';
-import { sendError, sendSuccess } from '../lib/response.js';
+export interface ProductSearchFilters {
+  page?: number;
+  limit?: number;
+  search?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  minStock?: number;
+  maxStock?: number;
+  unit?: ProductUnit;
+  isFeatured?: boolean;
+  storeId?: ObjectId | string;
+  categoryId?: ObjectId | string;
+}
+
+export interface StockRequest {
+  productId: ObjectId | string;
+  quantity: number;
+}
+
+function validateRange(min: number | undefined, max: number | undefined, label: string): void {
+  if (min !== undefined && (!Number.isFinite(min) || min < 0)) {
+    throw new ServiceError(`${label} minimum must be a non-negative number`, 400);
+  }
+  if (max !== undefined && (!Number.isFinite(max) || max < 0)) {
+    throw new ServiceError(`${label} maximum must be a non-negative number`, 400);
+  }
+  if (min !== undefined && max !== undefined && min > max) {
+    throw new ServiceError(`${label} minimum cannot exceed maximum`, 400);
+  }
+}
+
+function emptySearchResult(page: number) {
+  return {
+    products: [] as Product[],
+    total: 0,
+    page,
+    totalPages: 0,
+  };
+}
 
 /**
- * Validate a non-negative number (floating point allowed).
+ * Search active products. Filters are allow-listed and pagination is bounded.
  */
-const parseNonNegativeNumber = (value: unknown): number | null => {
-  const result = NonNegativeNumberSchema.safeParse(value);
-  return result.success ? result.data : null;
-};
-
-/**
- * Validate a non-negative integer.
- */
-const parseNonNegativeInt = (value: unknown): number | null => {
-  const result = NonNegativeIntSchema.safeParse(value);
-  return result.success ? result.data : null;
-};
-
-/**
- * Search products with optional filters.
- * Returns paginated results with active products only by default.
- */
-export async function searchProducts(
-  filters: {
-    page?: number;
-    limit?: number;
-    search?: string;
-    minPrice?: number;
-    maxPrice?: number;
-    minStock?: number;
-    maxStock?: number;
-    unit?: string;
-    isFeatured?: boolean;
-    storeId?: ObjectId;
-    categoryId?: ObjectId;
-    isActive?: boolean;
-  } = {}
-): Promise<{
+export async function searchProducts(filters: ProductSearchFilters = {}): Promise<{
   products: Product[];
   total: number;
   page: number;
   totalPages: number;
 }> {
-  const page = Math.max(1, (filters.page ?? 1));
-  const limit = Math.max(1, Math.min(100, filters.limit ?? 20));
+  if (!filters || typeof filters !== 'object') {
+    throw new ServiceError('Product filters must be an object', 400);
+  }
+  const page = filters.page ?? 1;
+  const limit = filters.limit ?? 20;
+  if (!Number.isSafeInteger(page) || page < 1) {
+    throw new ServiceError('Page must be a positive integer', 400);
+  }
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new ServiceError('Limit must be an integer between 1 and 100', 400);
+  }
   const skip = (page - 1) * limit;
-
-  // Build filter object — never trust client values directly, but we
-  // validate them server-side first.
-  const filter: Record<string, unknown> = {};
-
-  // Text search on name and description
-  if (filters.search && typeof filters.search === 'string') {
-    filter.$text = { $search: filters.search };
+  if (!Number.isSafeInteger(skip) || skip > 1_000_000) {
+    throw new ServiceError('Page is too large', 400);
   }
 
-  // Price range
-  if (filters.minPrice !== undefined && filters.minPrice !== null) {
-    const parsed = parseNonNegativeNumber(filters.minPrice);
-    if (parsed !== null) {
-      (filter as Record<string, unknown>).price = {
-        ...((filter as Record<string, unknown>).price || {}),
-        $gte: parsed,
-      };
+  validateRange(filters.minPrice, filters.maxPrice, 'Price');
+  validateRange(filters.minStock, filters.maxStock, 'Stock');
+  if (
+    (filters.minStock !== undefined && !Number.isSafeInteger(filters.minStock)) ||
+    (filters.maxStock !== undefined && !Number.isSafeInteger(filters.maxStock))
+  ) {
+    throw new ServiceError('Stock filters must be integers', 400);
+  }
+
+  const filter: Filter<Product> = { isActive: true };
+  if (filters.search !== undefined) {
+    if (typeof filters.search !== 'string' || filters.search.trim().length > 200) {
+      throw new ServiceError('Search must be a string of at most 200 characters', 400);
     }
-  }
-  if (filters.maxPrice !== undefined && filters.maxPrice !== null) {
-    const parsed = parseNonNegativeNumber(filters.maxPrice);
-    if (parsed !== null) {
-      if (!((filter as Record<string, unknown>).price)) {
-        ;(filter as Record<string, unknown>).price = {};
-      }
-      ;(filter as Record<string, unknown>).price.$lte = parsed;
+    if (filters.search.trim()) {
+      filter.$text = { $search: filters.search.trim() };
     }
   }
 
-  // Stock range
-  if (filters.minStock !== undefined && filters.minStock !== null) {
-    const parsed = parseNonNegativeInt(filters.minStock);
-    if (parsed !== null) {
-      (filter as Record<string, unknown>).stock = {
-        ...((filter as Record<string, unknown>).stock || {}),
-        $gte: parsed,
-      };
-    }
+  if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
+    filter.price = {
+      ...(filters.minPrice !== undefined ? { $gte: filters.minPrice } : {}),
+      ...(filters.maxPrice !== undefined ? { $lte: filters.maxPrice } : {}),
+    };
   }
-  if (filters.maxStock !== undefined && filters.maxStock !== null) {
-    const parsed = parseNonNegativeInt(filters.maxStock);
-    if (parsed !== null) {
-      if (!((filter as Record<string, unknown>).stock)) {
-        ;(filter as Record<string, unknown>).stock = {};
-      }
-      ;(filter as Record<string, unknown>).stock.$lte = parsed;
-    }
+  if (filters.minStock !== undefined || filters.maxStock !== undefined) {
+    filter.stock = {
+      ...(filters.minStock !== undefined ? { $gte: filters.minStock } : {}),
+      ...(filters.maxStock !== undefined ? { $lte: filters.maxStock } : {}),
+    };
   }
-
-  // Unit filter
-  if (filters.unit && typeof filters.unit === 'string') {
-    const validUnits = ['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'];
-    if (validUnits.includes(filters.unit)) {
-      filter.unit = filters.unit;
+  if (filters.unit !== undefined) {
+    const units: ProductUnit[] = ['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'];
+    if (!units.includes(filters.unit)) {
+      throw new ServiceError('Product unit is invalid', 400);
     }
+    filter.unit = filters.unit;
   }
-
-  // Featured filter
   if (filters.isFeatured !== undefined) {
+    if (typeof filters.isFeatured !== 'boolean') {
+      throw new ServiceError('Featured filter must be a boolean', 400);
+    }
     filter.isFeatured = filters.isFeatured;
   }
-
-  // Store scope
-  if (filters.storeId && ObjectId.isValid(filters.storeId.toString())) {
-    filter.storeId = filters.storeId;
+  if (filters.storeId !== undefined) {
+    const storeId = toObjectId(filters.storeId, 'Store ID');
+    if (!(await stores().findOne({ _id: storeId, isActive: true }))) {
+      return emptySearchResult(page);
+    }
+    filter.storeId = storeId;
+  }
+  if (filters.categoryId !== undefined) {
+    const categoryId = toObjectId(filters.categoryId, 'Category ID');
+    const category = await categories().findOne({ _id: categoryId, isActive: true });
+    if (!category || !(await stores().findOne({ _id: category.storeId, isActive: true }))) {
+      return emptySearchResult(page);
+    }
+    filter.categoryId = categoryId;
   }
 
-  // Category scope
-  if (filters.categoryId && ObjectId.isValid(filters.categoryId.toString())) {
-    filter.categoryId = filters.categoryId;
-  }
-
-  // Active filter — default to true for public queries
-  if (filters.isActive !== undefined) {
-    filter.isActive = filters.isActive;
-  } else {
-    filter.isActive = true;
-  }
-
-  // Count total matching documents
   const total = await products().countDocuments(filter);
-
-  // Execute query with pagination
-  const productCursor = products()
-    .find(filter as any)
+  const productList = await products()
+    .find(filter)
     .skip(skip)
     .limit(limit)
-    .sort({ createdAt: -1 });
-
-  const productsList = (await productCursor.toArray()) as Product[];
+    .sort({ createdAt: -1, _id: -1 })
+    .toArray();
 
   return {
-    products: productsList,
+    products: productList,
     total,
     page,
     totalPages: Math.ceil(total / limit),
   };
 }
 
-/**
- * Get a single product by ID.
- * Throws 404 if not found; validates ObjectId format server-side.
- */
 export async function getProductById(id: string | ObjectId): Promise<Product | null> {
-  const objectId = typeof id === 'string' ? new ObjectId(id) : id;
-  return products().findOne({ _id: objectId });
+  const product = await products().findOne({
+    _id: toObjectId(id, 'Product ID'),
+    isActive: true,
+  });
+  if (!product || !(await stores().findOne({ _id: product.storeId, isActive: true }))) {
+    return null;
+  }
+  return product;
 }
 
-/**
- * Get products by store ID.
- */
-export async function getProductsByStore(storeId: ObjectId, options: { activeOnly?: boolean } = { activeOnly: true }): Promise<Product[]> {
-  const filter: Record<string, unknown> = { storeId };
-  if (options.activeOnly !== false) {
+export async function getProductsByStore(
+  storeId: ObjectId | string,
+  options: { activeOnly?: boolean; requesterProfileId?: ObjectId } = {}
+): Promise<Product[]> {
+  const id = toObjectId(storeId, 'Store ID');
+  const filter: Filter<Product> = { storeId: id };
+  if (options.activeOnly === false) {
+    const managerId = options.requesterProfileId;
+    const manager = managerId
+      ? await profiles().findOne({
+          _id: managerId,
+          role: 'store_manager',
+          isActive: true,
+          isApproved: true,
+          storeId: id,
+        })
+      : null;
+    const store = manager ? await stores().findOne({ _id: id, ownerId: manager._id }) : null;
+    if (!manager || !store) {
+      throw new ServiceError('Store ownership verification failed', 403);
+    }
+  } else {
+    const store = await stores().findOne({ _id: id, isActive: true });
+    if (!store) return [];
     filter.isActive = true;
   }
-  return products().find(filter).toArray();
+  return products().find(filter).sort({ createdAt: -1 }).toArray();
 }
 
-/**
- * Get products by category ID.
- */
-export async function getProductsByCategory(categoryId: ObjectId, options: { activeOnly?: boolean } = { activeOnly: true }): Promise<Product[]> {
-  const filter: Record<string, unknown> = { categoryId };
-  if (options.activeOnly !== false) {
+export async function getProductsByCategory(
+  categoryId: ObjectId | string,
+  options: { activeOnly?: boolean; requesterProfileId?: ObjectId } = {}
+): Promise<Product[]> {
+  const id = toObjectId(categoryId, 'Category ID');
+  const filter: Filter<Product> = { categoryId: id };
+  if (options.activeOnly === false) {
+    const managerId = options.requesterProfileId;
+    const category = await categories().findOne({ _id: id });
+    const manager = managerId
+      ? await profiles().findOne({
+          _id: managerId,
+          role: 'store_manager',
+          isActive: true,
+          isApproved: true,
+          ...(category?._id ? { storeId: category.storeId } : {}),
+        })
+      : null;
+    const store =
+      category && manager
+        ? await stores().findOne({ _id: category.storeId, ownerId: manager._id })
+        : null;
+    if (!category || !manager || !store) {
+      throw new ServiceError('Store ownership verification failed', 403);
+    }
+  } else {
+    const category = await categories().findOne({ _id: id, isActive: true });
+    if (!category) return [];
+    const store = await stores().findOne({ _id: category.storeId, isActive: true });
+    if (!store) return [];
     filter.isActive = true;
   }
-  return products().find(filter).toArray();
+  return products().find(filter).sort({ createdAt: -1 }).toArray();
 }
 
 /**
- * Check stock for a list of product IDs with requested quantities.
- * Returns an array of { productId, availableStock, sufficient, error? }.
+ * Check requested quantities against current active product stock.
  */
 export async function checkStock(
-  productIdQuantities: { productId: ObjectId | string; quantity: number }[]
-): Promise<{
-  productId: ObjectId;
-  requested: number;
-  available: number;
-  sufficient: boolean;
-  error?: string;
-}[]> {
-  const results: Array<{ productId: ObjectId; requested: number; available: number; sufficient: boolean; error?: string }> = [];
+  requests: readonly StockRequest[],
+  session?: ClientSession
+): Promise<
+  Array<{
+    productId: ObjectId;
+    requested: number;
+    available: number;
+    sufficient: boolean;
+    error?: string;
+  }>
+> {
+  if (!Array.isArray(requests)) {
+    throw new ServiceError('Stock requests must be an array', 400);
+  }
+  const normalized = requests.map((request) => ({
+    productId: toObjectId(request.productId, 'Product ID'),
+    quantity: positiveInteger(request.quantity),
+  }));
+  const ids = [
+    ...new Map(normalized.map(({ productId }) => [productId.toHexString(), productId])).values(),
+  ];
+  const found = await products()
+    .find({ _id: { $in: ids } }, session ? { session } : {})
+    .toArray();
+  const productsById = new Map(found.map((product) => [product._id!.toHexString(), product]));
 
-  for (const pq of productIdQuantities) {
-    const productId = typeof pq.productId === 'string' ? new ObjectId(pq.productId) : pq.productId;
-    const quantity = Math.max(0, pq.quantity);
-
-    const product = await products().findOne({ _id: productId });
+  return normalized.map(({ productId, quantity }) => {
+    const product = productsById.get(productId.toHexString());
     if (!product) {
-      results.push({
+      return {
         productId,
         requested: quantity,
         available: 0,
         sufficient: false,
         error: 'Product not found',
-      });
-      continue;
+      };
     }
-
     if (!product.isActive) {
-      results.push({
+      return {
         productId,
         requested: quantity,
         available: product.stock,
         sufficient: false,
         error: 'Product is inactive',
-      });
-      continue;
+      };
     }
-
-    const sufficient = product.stock >= quantity;
-    results.push({
+    return {
       productId,
       requested: quantity,
       available: product.stock,
-      sufficient,
-    });
-  }
-
-  return results;
+      sufficient: product.stock >= quantity,
+      ...(product.stock < quantity ? { error: 'Insufficient stock' } : {}),
+    };
+  });
 }
 
-/**
- * Get low-stock products below a threshold.
- */
-export async function getLowStockProducts(threshold: number): Promise<Product[]> {
-  const parsed = parseNonNegativeInt(threshold);
-  if (parsed === null) {
-    throw new Error('Threshold must be a non-negative integer');
+export async function getLowStockProducts(
+  threshold: number,
+  managerProfileId: ObjectId
+): Promise<Product[]> {
+  const stockThreshold = nonNegativeInteger(threshold, 'Stock threshold');
+  const manager = await profiles().findOne({
+    _id: managerProfileId,
+    role: 'store_manager',
+    isActive: true,
+    isApproved: true,
+  });
+  if (!manager?.storeId) {
+    throw new ServiceError('Approved store manager with an assigned store required', 403);
+  }
+  const store = await stores().findOne({
+    _id: manager.storeId,
+    ownerId: managerProfileId,
+    isActive: true,
+  });
+  if (!store) {
+    throw new ServiceError('No active store is assigned to this manager', 404);
   }
   return products()
-    .find({ stock: { $lt: parsed }, isActive: true })
+    .find({ storeId: store._id, stock: { $lt: stockThreshold }, isActive: true })
+    .sort({ stock: 1, createdAt: -1 })
     .toArray();
 }
 
-/**
- * Increment product stock (for returns/refunds).
- */
-export async function addStock(productId: ObjectId | string, quantity: number): Promise<Product | null> {
-  const pid = typeof productId === 'string' ? new ObjectId(productId) : productId;
-  const qty = Math.max(0, quantity);
-
+export async function addStock(
+  productId: ObjectId | string,
+  quantity: number,
+  session?: ClientSession
+): Promise<Product | null> {
+  const id = toObjectId(productId, 'Product ID');
+  const amount = positiveInteger(quantity);
   return products().findOneAndUpdate(
-    { _id: pid },
-    { $inc: { stock: qty } },
-    { returnDocument: 'after' }
-  ) as Promise<Product | null>;
+    { _id: id },
+    { $inc: { stock: amount }, $set: { updatedAt: new Date() } },
+    { returnDocument: 'after', ...(session ? { session } : {}) }
+  );
 }
 
 /**
- * Decrement product stock (for order placement).
- * Validates that current stock >= requested quantity before deducting.
- * Returns { success, newStock, error? }.
+ * Atomically deduct stock; no read-then-write window can oversell inventory.
  */
-export async function deductStock(productId: ObjectId | string, quantity: number): Promise<{ success: boolean; newStock: number; error?: string }> {
-  const pid = typeof productId === 'string' ? new ObjectId(productId) : productId;
-  const qty = Math.max(1, quantity);
+export async function deductStock(
+  productId: ObjectId | string,
+  quantity: number,
+  session?: ClientSession
+): Promise<{ success: boolean; newStock: number; error?: string }> {
+  const id = toObjectId(productId, 'Product ID');
+  const amount = positiveInteger(quantity);
+  const updated = await products().findOneAndUpdate(
+    { _id: id, isActive: true, stock: { $gte: amount } },
+    { $inc: { stock: -amount }, $set: { updatedAt: new Date() } },
+    { returnDocument: 'after', ...(session ? { session } : {}) }
+  );
+  if (updated) {
+    return { success: true, newStock: updated.stock };
+  }
 
-  const product = await products().findOne({ _id: pid });
+  const product = await products().findOne({ _id: id }, session ? { session } : {});
   if (!product) {
     return { success: false, newStock: 0, error: 'Product not found' };
   }
-
   if (!product.isActive) {
     return { success: false, newStock: product.stock, error: 'Product is inactive' };
   }
-
-  if (product.stock < qty) {
-    return { success: false, newStock: product.stock, error: 'Insufficient stock' };
-  }
-
-  const result = await products().findOneAndUpdate(
-    { _id: pid },
-    { $inc: { stock: -qty } },
-    { returnDocument: 'after' }
-  ) as Product | null;
-
-  if (!result) {
-    return { success: false, newStock: 0, error: 'Product update failed' };
-  }
-
-  return { success: true, newStock: result.stock };
+  return { success: false, newStock: product.stock, error: 'Insufficient stock' };
 }

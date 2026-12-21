@@ -1,115 +1,114 @@
-/**
- * Checkout service — checkout orchestration.
- *
- * Rules (from implementation plan §6.9):
- * - Customer calls POST /api/checkout with paymentProvider choice.
- * - Cart items are grouped by storeId; one Order per store is created.
- * - Order placement runs inside a MongoDB ClientSession transaction.
- * - Price calculation is server-side only (never trusts client totals).
- * - After transaction commit, customer is redirected to payment gateway
- *   (SSLCommerz initiate or COD selection).
- * - Customer receives one consolidated checkout UI but multiple order IDs
- *   behind the scenes (multi-store split).
- */
-
 import { ObjectId } from 'mongodb';
-import { carts, products } from '../db/collections.js';
-import { Order, OrderItem, Payment, PaymentProvider, Product } from '../types/database.js';
+import { addresses, carts, products, stores } from '../db/collections.js';
+import { Address, Order, PaymentProvider, Product } from '../types/database.js';
+import { getCartItemCount } from './cartService.js';
+import { getCustomerProfile } from './customerService.js';
+import { ServiceError } from './serviceError.js';
 import {
   calculateOrderPrices,
+  normalizeOrderItems,
   placeOrderTransaction,
 } from './orderService.js';
-import { getCartItemCount, calculateCartTotal } from './cartService.js';
-import { sendError, sendSuccess } from '../lib/response.js';
+import { checkStock } from './productService.js';
+import { toObjectId } from './serviceValidation.js';
 
-/**
- * Checkout request body (validated at controller boundary).
- */
 export interface CheckoutRequest {
   paymentProvider: PaymentProvider;
-  address: Record<string, unknown>;
+  addressId: ObjectId | string;
+}
+
+export interface CheckoutOrder {
+  orderId: ObjectId;
+  order: Order;
+  paymentId: ObjectId;
+}
+
+function toAddressSnapshot(address: Address): Record<string, unknown> {
+  return {
+    label: address.label,
+    firstName: address.firstName,
+    lastName: address.lastName,
+    street: address.street,
+    city: address.city,
+    state: address.state,
+    zipCode: address.zipCode,
+    country: address.country,
+    phone: address.phone,
+  };
+}
+
+function mapProductsToCartItems(
+  items: ReturnType<typeof normalizeOrderItems>,
+  productList: Product[]
+): Map<string, Product> {
+  const found = new Map(productList.map((product) => [product._id!.toHexString(), product]));
+  for (const item of items) {
+    const product = found.get(item.productId.toHexString());
+    if (!product) {
+      throw new ServiceError(`Product ${item.productId.toHexString()} was not found`, 404);
+    }
+  }
+  return found;
 }
 
 /**
- * Execute the checkout flow.
- *
- * Steps:
- * 1. Retrieve the user's cart.
- * 2. Validate that cart has items.
- * 3. Validate product stock (already checked at add time, but re-validate here for safety).
- * 4. Place the order(s) inside a ClientSession transaction:
- *    - One Order per distinct storeId (multi-store split).
- *    - Inventory deduction atomically.
- *    - Payment record created per Order.
- *    - Cart cleared on successful commit.
- * 5. Return order IDs and payment information.
- *
- * @param userId The authenticated user's profile ID.
- * @param request Checkout request with paymentProvider and address.
- * @returns Order orchestration result with orders, payment IDs, and cart summary.
+ * Validate ownership of the saved address, then atomically place the checkout.
  */
 export async function executeCheckout(
   userId: ObjectId,
   request: CheckoutRequest
-): Promise<{
-  success: boolean;
-  orders: Array<{ orderId: ObjectId; order: Order; paymentId: ObjectId }>;
-  error?: string;
-  status?: number;
-}> {
-  // Retrieve the user's cart
+): Promise<{ success: true; orders: CheckoutOrder[] }> {
+  await getCustomerProfile(userId);
+  if (!request || typeof request !== 'object') {
+    throw new ServiceError('Checkout request is invalid', 400);
+  }
+  if (request.paymentProvider !== 'sslcommerz' && request.paymentProvider !== 'cod') {
+    throw new ServiceError('Invalid payment provider', 400);
+  }
+
+  const addressId = toObjectId(request.addressId, 'Address ID');
+  const address = await addresses().findOne({ _id: addressId, userId });
+  if (!address) {
+    throw new ServiceError('Delivery address not found', 404);
+  }
+
   const cart = await carts().findOne({ userId });
-  if (!cart || !cart.items || cart.items.length === 0) {
-    return { success: false, orders: [], error: 'Cart is empty', status: 400 };
+  if (!cart?.items.length) {
+    throw new ServiceError('Cart is empty', 400);
   }
 
-  // Validate payment provider
-  const validProviders: PaymentProvider[] = ['sslcommerz', 'cod'];
-  if (!validProviders.includes(request.paymentProvider)) {
-    return { success: false, orders: [], error: 'Invalid payment provider', status: 400 };
+  const cartItems = normalizeOrderItems(cart.items);
+  const { orders: createdOrders, paymentIds } = await placeOrderTransaction(
+    userId,
+    cartItems,
+    toAddressSnapshot(address),
+    request.paymentProvider,
+    undefined,
+    cart
+  );
+
+  if (createdOrders.length !== paymentIds.length) {
+    throw new ServiceError('Checkout payment allocation failed', 500);
   }
-
-  // Prepare cart items for order placement
-  const cartItems = cart.items.map((item): { productId: ObjectId; quantity: number; priceAtAdd: number } => ({
-    productId: item.productId,
-    quantity: item.quantity,
-    priceAtAdd: item.priceAtAdd,
-  }));
-
-  // Execute the transactional order placement
-  let result: { orders: Order[]; paymentIds: ObjectId[] };
-  try {
-    result = await placeOrderTransaction(
-      userId,
-      cartItems,
-      request.address,
-      request.paymentProvider
-    );
-  } catch (error: any) {
-    // Stock validation failed or transaction error
-    return { success: false, orders: [], error: error.message || 'Checkout failed', status: 500 };
-  }
-
-  // Build the response with order details
-  // Pair each order with its corresponding payment ID by index
-  const pairedOrders = result.orders.map((_order, index) => ({
-    orderId: result.paymentIds[index] as ObjectId,
-    order: _order,
-    paymentId: result.paymentIds[index] as ObjectId,
-  }));
 
   return {
     success: true,
-    orders: pairedOrders,
+    orders: createdOrders.map((order, index) => {
+      const orderId = order._id;
+      const paymentId = paymentIds[index];
+      if (!orderId || !paymentId) {
+        throw new ServiceError('Checkout returned incomplete order data', 500);
+      }
+      return { orderId, order, paymentId };
+    }),
   };
 }
 
 /**
- * Get checkout summary for the user's cart (prices recalculated server-side).
+ * Recalculate a checkout estimate from active products, including one shipping
+ * fee per store. The estimate does not reserve stock.
  */
-export async function getCheckoutSummaryAsync(
-  userId: ObjectId
-): Promise<{
+export async function getCheckoutSummaryAsync(userId: ObjectId): Promise<{
   cartItemCount: number;
   subtotal: number;
   tax: number;
@@ -122,8 +121,9 @@ export async function getCheckoutSummaryAsync(
     estimatedTotal: number;
   }>;
 }> {
+  await getCustomerProfile(userId);
   const cart = await carts().findOne({ userId });
-  if (!cart || !cart.items || cart.items.length === 0) {
+  if (!cart?.items.length) {
     return {
       cartItemCount: 0,
       subtotal: 0,
@@ -135,48 +135,57 @@ export async function getCheckoutSummaryAsync(
     };
   }
 
-  // Build cart items array for price calculation
-  const cartItems = cart.items.map((item): { productId: ObjectId; quantity: number; priceAtAdd: number } => ({
-    productId: item.productId,
-    quantity: item.quantity,
-    priceAtAdd: item.priceAtAdd,
-  }));
+  const items = normalizeOrderItems(cart.items);
+  const stockResults = await checkStock(items);
+  const unavailable = stockResults.find((item) => !item.sufficient);
+  if (unavailable) {
+    throw new ServiceError(unavailable.error ?? 'Product is unavailable', 409);
+  }
 
-  // Resolve products
-  const productMap = new Map<ObjectId, Product>();
-  cartItems.forEach((item) => {
-    const product = await products().findOne({ _id: item.productId });
-    if (product) productMap.set(item.productId, product);
-  });
+  const productList = await products()
+    .find({ _id: { $in: items.map((item) => item.productId) }, isActive: true })
+    .toArray();
+  const productsById = mapProductsToCartItems(items, productList);
+  const { itemsByStore } = calculateOrderPrices(items, productsById);
+  const activeStoreIds = await stores()
+    .find(
+      { _id: { $in: [...itemsByStore.values()].map(({ storeId }) => storeId) }, isActive: true },
+      { projection: { _id: 1 } }
+    )
+    .toArray();
+  if (activeStoreIds.length !== itemsByStore.size) {
+    throw new ServiceError('A store in this cart is no longer active', 409);
+  }
 
-  // Calculate prices
-  const { priceCalc, itemsByStore } = calculateOrderPrices(
-    cartItems.map((item) => ({
-      productId: item.productId,
-      quantity: item.quantity,
-    })),
-    productMap
-  );
+  let subtotalCents = 0;
+  let taxCents = 0;
+  let shippingCents = 0;
+  let discountCents = 0;
+  const storeSummaries = [];
+  for (const group of itemsByStore.values()) {
+    const { priceCalc } = calculateOrderPrices(group.items, productsById);
+    subtotalCents += Math.round(priceCalc.subtotal * 100);
+    taxCents += Math.round(priceCalc.tax * 100);
+    shippingCents += Math.round(priceCalc.shippingFee * 100);
+    discountCents += Math.round(priceCalc.discount * 100);
+    storeSummaries.push({
+      storeId: group.storeId,
+      productCount: group.items.length,
+      estimatedTotal: priceCalc.subtotal,
+    });
+  }
 
+  const subtotal = subtotalCents / 100;
+  const tax = taxCents / 100;
+  const shippingFee = shippingCents / 100;
+  const discount = discountCents / 100;
   return {
     cartItemCount: getCartItemCount(cart),
-    subtotal: priceCalc.subtotal,
-    tax: priceCalc.tax,
-    shippingFee: priceCalc.shippingFee,
-    discount: priceCalc.discount,
-    total: priceCalc.total,
-    itemsByStore: Array.from(itemsByStore.entries()).map(
-      ([storeId, items]) => ({
-        storeId,
-        productCount: items.length,
-        estimatedTotal: items.reduce(
-          (sum, item) => {
-            const product = productMap.get(item.productId);
-            return sum + (product?.price ?? 0) * item.quantity;
-          },
-          0
-        ),
-      })
-    ),
+    subtotal,
+    tax,
+    shippingFee,
+    discount,
+    total: subtotal + tax + shippingFee - discount,
+    itemsByStore: storeSummaries,
   };
 }

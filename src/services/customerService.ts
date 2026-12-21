@@ -10,22 +10,37 @@
  */
 
 import { ObjectId } from 'mongodb';
+import { z } from 'zod';
 import { profiles } from '../db/collections.js';
 import { Profile } from '../types/database.js';
 import { ImageUrlSchema } from '../validators/schemas.js';
-import { sendError, sendSuccess } from '../lib/response.js';
+import { ServiceError } from './serviceError.js';
+
+const customerProfileUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(100).optional(),
+    phone: z.string().trim().max(40).optional(),
+    image: ImageUrlSchema.optional(),
+  })
+  .strict()
+  .refine((updates) => Object.keys(updates).length > 0, {
+    message: 'At least one profile field must be provided',
+  });
 
 /**
  * Read the authenticated customer's profile.
  * The `userId` is provided by the authentication middleware.
  */
-export async function getCustomerProfile(userId: ObjectId): Promise<Profile | { error: string; status: number }> {
+export async function getCustomerProfile(userId: ObjectId): Promise<Profile> {
   const profile = await profiles().findOne({ _id: userId });
   if (!profile) {
-    return { error: 'Profile not found', status: 404 };
+    throw new ServiceError('Profile not found', 404);
   }
   if (profile.role !== 'customer') {
-    return { error: 'Access denied: customer profile only', status: 403 };
+    throw new ServiceError('Access denied: customer profile only', 403);
+  }
+  if (!profile.isActive) {
+    throw new ServiceError('Customer account is inactive', 403);
   }
   return profile;
 }
@@ -34,78 +49,35 @@ export async function getCustomerProfile(userId: ObjectId): Promise<Profile | { 
  * Update the authenticated customer's profile.
  * - Only name, phone, and image fields are updatable.
  * - Image must be a valid HTTP(S) URL (validated via Zod).
- * - Other fields (role, isApproved, etc.) are ignored and cannot be changed by the customer.
+ * - Other fields (role, isApproved, etc.) are rejected and cannot be changed by the customer.
  */
-export async function updateCustomerProfile(
-  userId: ObjectId,
-  updates: {
-    name?: string;
-    phone?: string;
-    image?: string; // Must be a valid HTTP(S) URL
-  }
-): Promise<Profile | { error: string; status: number }> {
-  // Verify the user profile exists and is a customer
-  const profile = await profiles().findOne({ _id: userId });
-  if (!profile) {
-    return { error: 'Profile not found', status: 404 };
-  }
-  if (profile.role !== 'customer') {
-    return { error: 'Access denied: customer profile only', status: 403 };
+export async function updateCustomerProfile(userId: ObjectId, updates: unknown): Promise<Profile> {
+  await getCustomerProfile(userId);
+
+  const parsedUpdates = customerProfileUpdateSchema.safeParse(updates);
+  if (!parsedUpdates.success) {
+    throw new ServiceError(parsedUpdates.error.issues[0]?.message ?? 'Invalid profile update', 400);
   }
 
-  // Validate and sanitize the image URL if provided
-  let imageValue: string | undefined = undefined;
-  if (updates.image !== undefined) {
-    const result = ImageUrlSchema.safeParse(updates.image);
-    if (!result.success) {
-      return { error: 'Image URL must be a valid absolute HTTP(S) URL', status: 400 };
-    }
-    imageValue = result.data;
-  }
-
-  // Build update object — only allow name, phone, image
-  const updateObj: Record<string, unknown> = {
+  const update = {
     updatedAt: new Date(),
+    ...parsedUpdates.data,
   };
-  if (updates.name !== undefined) {
-    updateObj.name = updates.name;
-  }
-  if (updates.phone !== undefined) {
-    updateObj.phone = updates.phone;
-  }
-  if (imageValue !== undefined) {
-    updateObj.image = imageValue;
-  }
-
-  // Apply updates
   const result = await profiles().updateOne(
-    { _id: userId },
-    { $set: updateObj }
+    { _id: userId, role: 'customer', isActive: true },
+    { $set: update }
   );
 
   if (result.matchedCount === 0) {
-    return { error: 'Profile not found', status: 404 };
+    throw new ServiceError('Profile not found', 404);
   }
 
   const updatedProfile = await profiles().findOne({ _id: userId });
-  return updatedProfile ?? { error: 'Profile update failed', status: 500 };
-}
+  if (!updatedProfile) {
+    throw new ServiceError('Profile update failed', 500);
+  }
 
-/**
- * Change the customer's password.
- * - This is handled by Better Auth's forgotPassword/resetPassword flow.
- * - This service function is a placeholder for any additional logic.
- * - Never trust old/new passwords from the client without server-side verification.
- */
-export async function changeCustomerPassword(
-  userId: ObjectId,
-  _oldPassword: string,
-  _newPassword: string
-): Promise<{ success: boolean; error?: string; status?: number }> {
-  // Better Auth handles password changes via its API.
-  // This service function exists for type completeness; actual logic
-  // is in the Better Auth `reset-password` endpoint.
-  return { success: true };
+  return updatedProfile;
 }
 
 /**

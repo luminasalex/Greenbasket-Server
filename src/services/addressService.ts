@@ -10,11 +10,61 @@
  *   the authenticated user's ID from the session.
  */
 
-import { ObjectId } from 'mongodb';
-import { addresses, profiles } from '../db/collections.js';
-import { Profile, Address } from '../types/database.js';
-import { sendError, sendSuccess } from '../lib/response.js';
-import { requireRole } from '../middleware/rbac.js';
+import { ClientSession, ObjectId } from 'mongodb';
+import { z } from 'zod';
+import { addresses, getMongoClient } from '../db/collections.js';
+import { Address } from '../types/database.js';
+import { getCustomerProfile } from './customerService.js';
+import { ServiceError } from './serviceError.js';
+import { toObjectId } from './serviceValidation.js';
+
+const addressFieldsSchema = z.object({
+  label: z.enum(['home', 'work', 'other']),
+  firstName: z.string().trim().min(1),
+  lastName: z.string().trim().min(1),
+  street: z.string().trim().min(1),
+  city: z.string().trim().min(1),
+  state: z.string().trim().min(1),
+  zipCode: z.string().trim().min(1),
+  country: z.string().trim().min(1),
+  phone: z.string().trim().min(1),
+});
+
+const createAddressSchema = addressFieldsSchema
+  .extend({ isDefault: z.boolean().default(false) })
+  .strict();
+
+const updateAddressSchema = addressFieldsSchema
+  .partial()
+  .extend({ isDefault: z.boolean().optional() })
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one address field must be provided',
+  });
+
+async function withAddressTransaction<T>(
+  operation: (session: ClientSession) => Promise<T>
+): Promise<T> {
+  const client = getMongoClient();
+  if (!client) {
+    throw new ServiceError('MongoDB client not connected', 503);
+  }
+
+  const session = client.startSession();
+  try {
+    session.startTransaction();
+    const result = await operation(session);
+    await session.commitTransaction();
+    return result;
+  } catch (error) {
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+    throw error;
+  } finally {
+    await session.endSession();
+  }
+}
 
 /**
  * Add a new address for the authenticated customer.
@@ -22,65 +72,41 @@ import { requireRole } from '../middleware/rbac.js';
  * - If `isDefault` is true, unsets any existing default address for the user.
  * - Returns the created address.
  */
-export async function createAddress(
-  userId: ObjectId,
-  addressData: {
-    label: Address['label'];
-    firstName: string;
-    lastName: string;
-    street: string;
-    city: string;
-    state: string;
-    zipCode: string;
-    country: string;
-    phone: string;
-    isDefault?: boolean;
-  }
-): Promise<Address | { error: string; status: number }> {
-  // Verify the user profile exists and is a customer
-  const profile = await profiles().findOne({ _id: userId });
-  if (!profile) {
-    return { error: 'User profile not found', status: 404 };
-  }
-  if (profile.role !== 'customer') {
-    return { error: 'Only customers can add addresses', status: 403 };
+export async function createAddress(userId: ObjectId, addressData: unknown): Promise<Address> {
+  await getCustomerProfile(userId);
+
+  const parsed = createAddressSchema.safeParse(addressData);
+  if (!parsed.success) {
+    throw new ServiceError(parsed.error.issues[0]?.message ?? 'Invalid address', 400);
   }
 
-  // If this is set as default, unset any existing default address
-  if (addressData.isDefault) {
-    await addresses().updateMany(
-      { userId, isDefault: true },
-      { $set: { isDefault: false } }
-    );
-  }
-
-  const newAddress: Address = {
-    _id: undefined,
+  const newAddress: Omit<Address, '_id'> = {
     userId,
-    label: addressData.label,
-    firstName: addressData.firstName,
-    lastName: addressData.lastName,
-    street: addressData.street,
-    city: addressData.city,
-    state: addressData.state,
-    zipCode: addressData.zipCode,
-    country: addressData.country,
-    phone: addressData.phone,
-    isDefault: addressData.isDefault ?? false,
+    ...parsed.data,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
 
-  const result = await addresses().insertOne(newAddress);
-  const createdAddress = { ...newAddress, _id: result.insertedId as ObjectId } as Address;
+  const insert = async (session?: ClientSession) => {
+    if (parsed.data.isDefault) {
+      await addresses().updateMany(
+        { userId, isDefault: true },
+        { $set: { isDefault: false, updatedAt: new Date() } },
+        session ? { session } : {}
+      );
+    }
+    const result = await addresses().insertOne(newAddress, session ? { session } : {});
+    return { ...newAddress, _id: result.insertedId };
+  };
 
-  return createdAddress;
+  return parsed.data.isDefault ? withAddressTransaction(insert) : insert();
 }
 
 /**
  * Get all addresses for the authenticated user.
  */
 export async function getUserAddresses(userId: ObjectId): Promise<Address[]> {
+  await getCustomerProfile(userId);
   return addresses().find({ userId }).sort({ createdAt: -1 }).toArray();
 }
 
@@ -88,6 +114,7 @@ export async function getUserAddresses(userId: ObjectId): Promise<Address[]> {
  * Get the default address for the authenticated user.
  */
 export async function getDefaultAddress(userId: ObjectId): Promise<Address | null> {
+  await getCustomerProfile(userId);
   return addresses().findOne({ userId, isDefault: true });
 }
 
@@ -99,82 +126,124 @@ export async function getDefaultAddress(userId: ObjectId): Promise<Address | nul
 export async function updateAddress(
   userId: ObjectId,
   addressId: ObjectId | string,
-  addressData: Partial<{
-    label: Address['label'];
-    firstName: string;
-    lastName: string;
-    street: string;
-    city: string;
-    state: string;
-    zipCode: string;
-    country: string;
-    phone: string;
-    isDefault: boolean;
-  }>
-): Promise<Address | { error: string; status: number }> {
-  const aid = typeof addressId === 'string' ? new ObjectId(addressId) : addressId;
-
-  // Find the address and verify ownership
-  const existing = await addresses().findOne({ _id: aid, userId });
-  if (!existing) {
-    return { error: 'Address not found or not owned by user', status: 404 };
+  addressData: unknown
+): Promise<Address> {
+  await getCustomerProfile(userId);
+  const aid = toObjectId(addressId, 'Address ID');
+  const parsed = updateAddressSchema.safeParse(addressData);
+  if (!parsed.success) {
+    throw new ServiceError(parsed.error.issues[0]?.message ?? 'Invalid address update', 400);
   }
 
-  // If setting as default, unset other default addresses for this user
-  if (addressData.isDefault) {
-    await addresses().updateMany(
-      { userId, _id: { $ne: aid } },
-      { $set: { isDefault: false } }
-    );
-  }
-
-  // Prepare update data (only include provided fields)
-  const updateData: Record<string, unknown> = {
-    updatedAt: new Date(),
-  };
-  const allowedFields = [
-    'label', 'firstName', 'lastName', 'street', 'city', 'state', 'zipCode', 'country', 'phone', 'isDefault'
-  ];
-  for (const field of allowedFields) {
-    if (field in addressData && addressData[field as keyof typeof addressData] !== undefined) {
-      updateData[field] = addressData[field as keyof typeof addressData];
+  const update = async (session?: ClientSession) => {
+    if (parsed.data.isDefault === true) {
+      await addresses().updateMany(
+        { userId, _id: { $ne: aid }, isDefault: true },
+        { $set: { isDefault: false, updatedAt: new Date() } },
+        session ? { session } : {}
+      );
     }
-  }
 
-  // Remove isDefault from update if we just unset others above — but let the caller decide
-  // Actually, let's just set what was provided
-  delete updateData.isDefault; // we handled default logic above
+    const result = await addresses().updateOne(
+      { _id: aid, userId },
+      { $set: { ...parsed.data, updatedAt: new Date() } },
+      session ? { session } : {}
+    );
+    if (result.matchedCount === 0) {
+      throw new ServiceError('Address not found', 404);
+    }
 
-  await addresses().updateOne({ _id: aid }, { $set: updateData });
+    const updated = await addresses().findOne({ _id: aid, userId }, session ? { session } : {});
+    if (!updated) {
+      throw new ServiceError('Address update failed', 500);
+    }
+    return updated;
+  };
 
-  const updated = await addresses().findOne({ _id: aid });
-  return updated ?? { error: 'Address update failed', status: 500 };
+  return parsed.data.isDefault === true ? withAddressTransaction(update) : update();
 }
 
 /**
  * Delete an address.
  * - Only the owner can delete their own address.
- * - Cannot delete the last default address if no other default exists.
+ * - If the default is removed, the most recently created address becomes default.
  */
 export async function deleteAddress(
   userId: ObjectId,
   addressId: ObjectId | string
-): Promise<{ success: boolean; message?: string } | { error: string; status: number }> {
-  const aid = typeof addressId === 'string' ? new ObjectId(addressId) : addressId;
-
-  // Find the address and verify ownership
+): Promise<{ success: true }> {
+  await getCustomerProfile(userId);
+  const aid = toObjectId(addressId, 'Address ID');
   const existing = await addresses().findOne({ _id: aid, userId });
   if (!existing) {
-    return { error: 'Address not found or not owned by user', status: 404 };
+    throw new ServiceError('Address not found', 404);
   }
 
-  // Check if this is the only default address
-  const defaultCount = await addresses().countDocuments({ userId, isDefault: true });
-  if (existing.isDefault && defaultCount <= 1) {
-    return { error: 'Cannot delete the only default address. Set a new default first.', status: 400 };
-  }
+  const deleteOwnedAddress = async (session?: ClientSession) => {
+    const result = await addresses().deleteOne(
+      { _id: aid, userId, isDefault: existing.isDefault },
+      session ? { session } : {}
+    );
+    if (result.deletedCount === 0) {
+      throw new ServiceError('Address changed while deletion was processing', 409);
+    }
 
-  await addresses().deleteOne({ _id: aid });
+    if (existing.isDefault) {
+      await addresses().updateMany(
+        { userId, isDefault: true },
+        { $set: { isDefault: false, updatedAt: new Date() } },
+        session ? { session } : {}
+      );
+      const nextDefault = await addresses()
+        .find({ userId }, session ? { session } : {})
+        .sort({ createdAt: -1 })
+        .limit(1)
+        .next();
+      if (nextDefault?._id) {
+        await addresses().updateOne(
+          { _id: nextDefault._id, userId },
+          { $set: { isDefault: true, updatedAt: new Date() } },
+          session ? { session } : {}
+        );
+      }
+    }
 
-  return { success: true, message: 'Address deleted successfully' };
+    return { success: true as const };
+  };
+
+  return existing.isDefault ? withAddressTransaction(deleteOwnedAddress) : deleteOwnedAddress();
+}
+
+/**
+ * Set one of the customer's saved addresses as the default.
+ */
+export async function setDefaultAddress(
+  userId: ObjectId,
+  addressId: ObjectId | string
+): Promise<Address> {
+  await getCustomerProfile(userId);
+  const aid = toObjectId(addressId, 'Address ID');
+
+  return withAddressTransaction(async (session) => {
+    const result = await addresses().updateOne(
+      { _id: aid, userId },
+      { $set: { isDefault: true, updatedAt: new Date() } },
+      { session }
+    );
+    if (result.matchedCount === 0) {
+      throw new ServiceError('Address not found', 404);
+    }
+
+    await addresses().updateMany(
+      { userId, _id: { $ne: aid }, isDefault: true },
+      { $set: { isDefault: false, updatedAt: new Date() } },
+      { session }
+    );
+
+    const address = await addresses().findOne({ _id: aid, userId }, { session });
+    if (!address) {
+      throw new ServiceError('Address update failed', 500);
+    }
+    return address;
+  });
 }

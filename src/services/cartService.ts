@@ -1,244 +1,213 @@
-/**
- * Cart service — customer cart operations and stock validation.
- *
- * Rules:
- * - Cart items are tied to `userId` (from authenticated profile).
- * - Never trust client-provided `priceAtAdd`; we store it but always validate
- *   against current product price server-side.
- * - Stock is validated at add/update time; over-selling is prevented.
- * - Cart is customer-only; store managers/admins cannot access customer carts.
- * - Services accept `userId` as a parameter; authentication is the controller's responsibility.
- */
-
 import { ObjectId } from 'mongodb';
+import { carts, products } from '../db/collections.js';
 import { Cart, CartItem } from '../types/database.js';
-import { carts } from '../db/collections.js';
-import { products } from '../db/collections.js';
-import { Product } from '../types/database.js';
-import { checkStock, deductStock, addStock } from './productService.js';
-import { sendError, sendSuccess } from '../lib/response.js';
+import { getCustomerProfile } from './customerService.js';
+import { ServiceError } from './serviceError.js';
+import { nonNegativeInteger, positiveInteger, toObjectId } from './serviceValidation.js';
 
-/**
- * Get the user's current cart.
- * Caller must provide the verified `userId` from authentication middleware.
- */
+const MAX_CART_WRITE_ATTEMPTS = 5;
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: number }).code === 11000
+  );
+}
+
+async function getRequiredCart(userId: ObjectId): Promise<Cart> {
+  const cart = await carts().findOne({ userId });
+  if (!cart) {
+    throw new ServiceError('Cart not found', 404);
+  }
+  return cart;
+}
+
 export async function getUserCart(userId: ObjectId): Promise<Cart | null> {
+  await getCustomerProfile(userId);
   return carts().findOne({ userId });
 }
 
 /**
- * Add an item to the user's cart.
- * - Validates that the product exists, is active, and has sufficient stock.
- * - Records `priceAtAdd` from the current product price.
- * - Returns the updated cart and the added item.
+ * Add an item using the current database price. Client-supplied prices are ignored.
  */
 export async function addItemToCart(
   userId: ObjectId,
   productId: ObjectId | string,
   quantity: number,
-  priceAtAdd?: number
-): Promise<{ cart: Cart; item: CartItem } | { error: string; status: number }> {
-  const pid = typeof productId === 'string' ? new ObjectId(productId) : productId;
-  const qty = Math.max(1, quantity);
-
-  // Check stock first
-  const stockCheck = await checkStock([{ productId: pid, quantity: qty }]);
-  if (stockCheck.length === 0) {
-    return { error: 'Failed to check stock', status: 500 };
-  }
-  const stockResult = stockCheck[0];
-  if (!stockResult.sufficient) {
-    return { error: stockResult.error || 'Insufficient stock', status: 400 };
-  }
-
-  // Verify product exists and is active
-  const product = await products().findOne({ _id: pid });
+  _priceAtAdd?: number
+): Promise<{ cart: Cart; item: CartItem }> {
+  await getCustomerProfile(userId);
+  const id = toObjectId(productId, 'Product ID');
+  const amount = positiveInteger(quantity);
+  const product = await products().findOne({ _id: id });
   if (!product) {
-    return { error: 'Product not found', status: 404 };
+    throw new ServiceError('Product not found', 404);
   }
   if (!product.isActive) {
-    return { error: 'Product is inactive', status: 400 };
+    throw new ServiceError('Product is inactive', 409);
+  }
+  if (amount > product.stock) {
+    throw new ServiceError('Insufficient stock', 409);
   }
 
-  // Use provided priceAtAdd or fall back to current product price
-  const finalPriceAtAdd = priceAtAdd !== undefined ? priceAtAdd : product.price;
+  const newItem: CartItem = { productId: id, quantity: amount, priceAtAdd: product.price };
+  for (let attempt = 0; attempt < MAX_CART_WRITE_ATTEMPTS; attempt += 1) {
+    const cart = await carts().findOne({ userId });
+    if (!cart) {
+      try {
+        const newCart: Omit<Cart, '_id'> = {
+          userId,
+          items: [newItem],
+          updatedAt: new Date(),
+        };
+        const inserted = await carts().insertOne(newCart);
+        return { cart: { ...newCart, _id: inserted.insertedId }, item: newItem };
+      } catch (error) {
+        if (isDuplicateKeyError(error)) continue;
+        throw error;
+      }
+    }
 
-  // Create the cart item
-  const newItem: CartItem = {
-    productId: pid,
-    quantity: qty,
-    priceAtAdd: finalPriceAtAdd,
-  };
+    const currentItem = cart.items.find((item) => item.productId.equals(id));
+    if (currentItem) {
+      const currentQuantity = positiveInteger(currentItem.quantity, 'Stored cart quantity');
+      if (currentQuantity + amount > product.stock) {
+        throw new ServiceError('Requested quantity exceeds available stock', 409);
+      }
+      const update = await carts().updateOne(
+        {
+          userId,
+          items: { $elemMatch: { productId: id, quantity: currentQuantity } },
+        },
+        {
+          $inc: { 'items.$.quantity': amount },
+          $set: { 'items.$.priceAtAdd': product.price, updatedAt: new Date() },
+        }
+      );
+      if (update.matchedCount === 0) continue;
+    } else {
+      const update = await carts().updateOne(
+        { userId, items: { $not: { $elemMatch: { productId: id } } } },
+        { $push: { items: newItem }, $set: { updatedAt: new Date() } }
+      );
+      if (update.matchedCount === 0) continue;
+    }
 
-  // Get or create the cart — do NOT include _id when creating fresh
-  let cart = await carts().findOne({ userId });
-  // Cart may be null; initialize if needed
-  if (!cart) {
-    // Create cart with _id: undefined explicitly; MongoDB will set it on insert
-    cart = {
-      _id: undefined as unknown as ObjectId,
-      userId,
-      items: [],
-      updatedAt: new Date(),
-    } as Cart;
+    const updatedCart = await carts().findOne({ userId });
+    if (!updatedCart) {
+      throw new ServiceError('Cart update could not be confirmed', 500);
+    }
+    const savedItem = updatedCart.items.find((item) => item.productId.equals(id));
+    if (!savedItem) {
+      throw new ServiceError('Cart item update could not be confirmed', 500);
+    }
+    return { cart: updatedCart, item: savedItem };
   }
 
-  // Add or update the item in the cart
-  const existingItemIndex = cart.items.findIndex(
-    (itm) => itm.productId.toString() === pid.toString()
-  );
-
-  if (existingItemIndex >= 0) {
-    cart.items[existingItemIndex].quantity += qty;
-    // Average the priceAtAdd to reflect the mix of additions
-    cart.items[existingItemIndex].priceAtAdd =
-      (cart.items[existingItemIndex].priceAtAdd + finalPriceAtAdd) / 2;
-  } else {
-    cart.items.push(newItem);
-  }
-
-  cart.updatedAt = new Date();
-
-  // Save the cart
-  const result = await carts().updateOne(
-    { userId },
-    { $set: cart },
-    { upsert: true, returnDocument: 'after' }
-  );
-
-  // The `result.value` is the updated document; cast to Cart | null
-  // Using as Cart | null directly since MongoDB returns the document
-  let savedCart: Cart | null = result.value as Cart | null;
-  if (!savedCart) {
-    // Fallback: return what we built
-    return { cart, item: newItem };
-  }
-  return { cart: savedCart, item: newItem };
+  throw new ServiceError('Cart changed concurrently; retry the request', 409);
 }
 
-/**
- * Update cart item quantity.
- * - Validates that the new quantity is within stock bounds.
- * - If quantity is 0, the item is removed from the cart.
- * - Returns the updated cart.
- */
 export async function updateItemQuantity(
   userId: ObjectId,
   productId: ObjectId | string,
   newQuantity: number
-): Promise<{ cart: Cart; item?: CartItem } | { error: string; status: number }> {
-  const pid = typeof productId === 'string' ? new ObjectId(productId) : productId;
-  const qty = Math.max(0, newQuantity);
+): Promise<{ cart: Cart; item?: CartItem }> {
+  await getCustomerProfile(userId);
+  const id = toObjectId(productId, 'Product ID');
+  const quantity = nonNegativeInteger(newQuantity);
 
-  // Get the cart
-  const cart = await carts().findOne({ userId });
-  if (!cart) {
-    return { error: 'Cart not found', status: 404 };
+  if (quantity === 0) {
+    const cart = await carts().findOne({ userId });
+    if (!cart) throw new ServiceError('Cart not found', 404);
+    if (!cart.items.some((item) => item.productId.equals(id))) {
+      throw new ServiceError('Item not found in cart', 404);
+    }
+
+    await carts().updateOne(
+      { userId },
+      { $pull: { items: { productId: id } }, $set: { updatedAt: new Date() } }
+    );
+    return { cart: await getRequiredCart(userId) };
   }
 
-  // Find the item
-  const itemIndex = cart.items.findIndex(
-    (item) => item.productId.toString() === pid.toString()
+  const product = await products().findOne({ _id: id });
+  if (!product) throw new ServiceError('Product not found', 404);
+  if (!product.isActive) throw new ServiceError('Product is inactive', 409);
+  if (quantity > product.stock)
+    throw new ServiceError('Requested quantity exceeds available stock', 409);
+
+  const result = await carts().updateOne(
+    { userId, items: { $elemMatch: { productId: id } } },
+    {
+      $set: {
+        'items.$.quantity': quantity,
+        'items.$.priceAtAdd': product.price,
+        updatedAt: new Date(),
+      },
+    }
   );
-
-  if (itemIndex < 0) {
-    return { error: 'Item not found in cart', status: 404 };
+  if (result.matchedCount === 0) {
+    throw new ServiceError('Item not found in cart', 404);
   }
 
-  const product = await products().findOne({ _id: pid });
-  if (!product) {
-    return { error: 'Product not found', status: 404 };
-  }
-
-  if (!product.isActive) {
-    return { error: 'Product is inactive', status: 400 };
-  }
-
-  if (qty === 0) {
-    // Remove the item
-    cart.items.splice(itemIndex, 1);
-  } else if (qty > 0) {
-    // Check stock
-    const stockCheck = await checkStock([{ productId: pid, quantity: qty }]);
-    if (stockCheck.length === 0) {
-      return { error: 'Failed to check stock', status: 500 };
-    }
-    if (!stockCheck[0].sufficient) {
-      return {
-        error: stockCheck[0].error || 'Insufficient stock',
-        status: 400,
-      };
-    }
-    cart.items[itemIndex].quantity = qty;
-  }
-
-  cart.updatedAt = new Date();
-
-  // Save the cart
-  await carts().updateOne({ userId }, { $set: { items: cart.items, updatedAt: cart.updatedAt } });
-
-  const updatedCart = await carts().findOne({ userId });
-  // Type-narrow: if updatedCart is truthy, it's Cart; handle null safely
-  if (!updatedCart) {
-    return { cart, item: cart.items[itemIndex] || undefined as CartItem | undefined };
-  }
-  return { cart: updatedCart, item: cart.items[itemIndex] || undefined };
+  const updatedCart = await getRequiredCart(userId);
+  return {
+    cart: updatedCart,
+    item: updatedCart.items.find((item) => item.productId.equals(id)),
+  };
 }
 
-/**
- * Remove an item from the cart.
- */
 export async function removeItemFromCart(
   userId: ObjectId,
   productId: ObjectId | string
 ): Promise<Cart | null> {
-  const pid = typeof productId === 'string' ? new ObjectId(productId) : productId;
-
-  const cart = await carts().findOne({ userId });
-  if (!cart) {
-    return null;
-  }
-
-  const newItems = cart.items.filter(
-    (item) => item.productId.toString() !== pid.toString()
+  await getCustomerProfile(userId);
+  const id = toObjectId(productId, 'Product ID');
+  const result = await carts().updateOne(
+    { userId, items: { $elemMatch: { productId: id } } },
+    { $pull: { items: { productId: id } }, $set: { updatedAt: new Date() } }
   );
 
-  if (newItems.length === cart.items.length) {
-    return cart; // item not found, return cart as-is
+  if (result.matchedCount === 0) {
+    return carts().findOne({ userId });
   }
-
-  cart.items = newItems;
-  cart.updatedAt = new Date();
-
-  await carts().updateOne({ userId }, { $set: { items: cart.items, updatedAt: cart.updatedAt } });
-
-  const result = await carts().findOne({ userId });
-  return result as Cart | null;
+  return getRequiredCart(userId);
 }
 
-/**
- * Clear the user's entire cart.
- */
 export async function clearCart(userId: ObjectId): Promise<boolean> {
+  await getCustomerProfile(userId);
   const result = await carts().deleteOne({ userId });
   return result.deletedCount > 0;
 }
 
-/**
- * Get cart item count (total quantity of items).
- */
 export function getCartItemCount(cart: Cart | null): number {
-  if (!cart || !cart.items) return 0;
-  return cart.items.reduce((sum, item) => sum + item.quantity, 0);
+  return cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
 }
 
 /**
- * Calculate cart total (sum of priceAtAdd * quantity for each item).
+ * Return the product subtotal using current database prices, never cart snapshots.
  */
-export function calculateCartTotal(cart: Cart | null): number {
-  if (!cart || !cart.items) return 0;
-  return cart.items.reduce(
-    (sum, item) => sum + item.priceAtAdd * item.quantity,
-    0
+export async function calculateCartTotal(cart: Cart | null): Promise<number> {
+  if (!cart?.items.length) return 0;
+
+  const items = cart.items.map((item) => ({
+    productId: toObjectId(item.productId, 'Product ID'),
+    quantity: positiveInteger(item.quantity),
+  }));
+  const productList = await products()
+    .find({ _id: { $in: items.map((item) => item.productId) }, isActive: true })
+    .toArray();
+  const productsById = new Map(productList.map((product) => [product._id!.toHexString(), product]));
+
+  return (
+    items.reduce((total, item) => {
+      const product = productsById.get(item.productId.toHexString());
+      if (!product) {
+        throw new ServiceError(`Product ${item.productId.toHexString()} is unavailable`, 409);
+      }
+      return total + Math.round(product.price * 100) * item.quantity;
+    }, 0) / 100
   );
 }
