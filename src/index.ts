@@ -20,6 +20,7 @@ async function start() {
 
     // Initialize Better Auth after MongoDB connection
     const authInstance = createAuth(getDatabase());
+    console.log('Auth handler type:', typeof authInstance.handler);
 
     const server = createServer(app);
 
