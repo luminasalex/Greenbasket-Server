@@ -236,16 +236,17 @@ export async function placeOrderTransaction(
       };
 
       const orderResult = await orders().insertOne(order, { session });
+      const createdOrderId = orderResult.insertedId as ObjectId;
       const createdOrder: Order = {
         ...order,
-        _id: orderResult.insertedId as ObjectId,
+        _id: createdOrderId,
       };
       createdOrders.push(createdOrder);
 
       // Create Payment document
       const payment: Payment = {
         _id: undefined,
-        orderId: createdOrder._id,
+        orderId: createdOrderId,
         userId,
         amount: priceCalc.total,
         currency: 'USD',
@@ -262,7 +263,8 @@ export async function placeOrderTransaction(
       };
 
       const paymentResult = await payments().insertOne(payment, { session });
-      createdPaymentIds.push(paymentResult.insertedId as ObjectId);
+      const paymentId = paymentResult.insertedId as ObjectId;
+      createdPaymentIds.push(paymentId);
     }
 
     // Deduct inventory for all products involved

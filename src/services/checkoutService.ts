@@ -92,10 +92,10 @@ export async function executeCheckout(
 
   // Build the response with order details
   // Pair each order with its corresponding payment ID by index
-  const pairedOrders = result.orders.map((order, index) => ({
-    orderId: order._id,
-    order,
-    paymentId: result.paymentIds[index],
+  const pairedOrders = result.orders.map((_order, index) => ({
+    orderId: result.paymentIds[index] as ObjectId,
+    order: _order,
+    paymentId: result.paymentIds[index] as ObjectId,
   }));
 
   return {
@@ -145,7 +145,7 @@ export async function getCheckoutSummaryAsync(
   // Resolve products
   const productMap = new Map<ObjectId, Product>();
   cartItems.forEach((item) => {
-    const product = products().findOne({ _id: item.productId });
+    const product = await products().findOne({ _id: item.productId });
     if (product) productMap.set(item.productId, product);
   });
 

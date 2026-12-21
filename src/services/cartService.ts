@@ -74,8 +74,9 @@ export async function addItemToCart(
   let cart = await carts().findOne({ userId });
   // Cart may be null; initialize if needed
   if (!cart) {
+    // Create cart with _id: undefined explicitly; MongoDB will set it on insert
     cart = {
-      _id: undefined,
+      _id: undefined as unknown as ObjectId,
       userId,
       items: [],
       updatedAt: new Date(),
@@ -105,8 +106,8 @@ export async function addItemToCart(
     { upsert: true, returnDocument: 'after' }
   );
 
-  // Handle the result.value type properly
-  // result.value is Cart | null; type assertion needed
+  // The `result.value` is the updated document; cast to Cart | null
+  // Using as Cart | null directly since MongoDB returns the document
   let savedCart: Cart | null = result.value as Cart | null;
   if (!savedCart) {
     // Fallback: return what we built
@@ -177,6 +178,7 @@ export async function updateItemQuantity(
   await carts().updateOne({ userId }, { $set: { items: cart.items, updatedAt: cart.updatedAt } });
 
   const updatedCart = await carts().findOne({ userId });
+  // Type-narrow: if updatedCart is truthy, it's Cart; handle null safely
   if (!updatedCart) {
     return { cart, item: cart.items[itemIndex] || undefined as CartItem | undefined };
   }
@@ -211,7 +213,7 @@ export async function removeItemFromCart(
   await carts().updateOne({ userId }, { $set: { items: cart.items, updatedAt: cart.updatedAt } });
 
   const result = await carts().findOne({ userId });
-  return result ?? cart;
+  return result as Cart | null;
 }
 
 /**
