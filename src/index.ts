@@ -24,7 +24,7 @@ async function start() {
     const server = createServer(app);
 
     // Better Auth handler must be mounted BEFORE express.json()
-    app.use('/api/auth', toNodeHandler(authInstance));
+    app.use('/api/auth', toNodeHandler(authInstance.handler));
 
     // Body parsing comes AFTER Better Auth handler
     app.use(express.json());
