@@ -20,18 +20,11 @@ async function start() {
 
     // Initialize Better Auth after MongoDB connection
     const authInstance = createAuth(getDatabase());
-    console.log('Auth handler type:', typeof authInstance.handler);
 
     const server = createServer(app);
 
-    // Debug wrapper for Better Auth handler
-    app.use('/api/auth', (req, res, next) => {
-      console.log(`Auth: ${req.method} ${req.originalUrl} baseUrl=${req.baseUrl} url=${req.url}`);
-      toNodeHandler(authInstance)(req, res).catch((err: unknown) => {
-        console.error('Auth handler error:', err);
-        next(err);
-      });
-    });
+    // Better Auth handler must be mounted BEFORE express.json()
+    app.use('/api/auth', toNodeHandler(authInstance));
 
     // Body parsing comes AFTER Better Auth handler
     app.use(express.json());
