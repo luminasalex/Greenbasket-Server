@@ -11,6 +11,22 @@ export const ObjectIdSchema = z
     message: 'Invalid ObjectId format',
   });
 
+function isHttpImageUrl(value: string): boolean {
+  if (value !== value.trim() || !/^https?:\/\//i.test(value)) return false;
+
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && !!url.hostname;
+  } catch {
+    return false;
+  }
+}
+
+export const ImageUrlSchema = z
+  .string({ error: 'Image URL is required' })
+  .url('Image URL must be a valid absolute URL')
+  .refine(isHttpImageUrl, 'Image URL must use http:// or https://');
+
 /**
  * Reusable non-negative number validator.
  */
@@ -42,6 +58,7 @@ export const profileSchema = z.object({
     .min(1, 'betterAuthId must not be empty'),
   email: z.string({ error: 'Email is required' }).email('Invalid email address'),
   name: z.string({ error: 'Name is required' }).min(1, 'Name must not be empty'),
+  image: ImageUrlSchema.nullable().optional(),
   phone: z.string().optional(),
   role: z.enum(['customer', 'store_manager', 'admin'] as const, { error: 'Role is required' }),
   isActive: z.boolean({ error: 'isActive is required' }),
@@ -62,6 +79,7 @@ export const storeSchema = z.object({
   slug: z.string({ error: 'Slug is required' }).min(1, 'Slug must not be empty'),
   ownerId: ObjectIdSchema,
   description: z.string().optional(),
+  image: ImageUrlSchema.optional(),
   isActive: z.boolean({ error: 'isActive is required' }),
   acceptsCod: z.boolean({ error: 'acceptsCod is required' }),
 });
@@ -77,6 +95,7 @@ export const categorySchema = z.object({
   slug: z.string({ error: 'Slug is required' }).min(1, 'Slug must not be empty'),
   parentId: ObjectIdSchema.optional().nullable(),
   storeId: ObjectIdSchema,
+  image: ImageUrlSchema.optional(),
   isActive: z.boolean({ error: 'isActive is required' }),
 });
 
@@ -103,7 +122,7 @@ export const productSchema = z.object({
   }),
   categoryId: ObjectIdSchema.optional(),
   storeId: ObjectIdSchema,
-  images: z.array(z.string()).default([]),
+  images: z.array(ImageUrlSchema).default([]),
   isActive: z.boolean({ error: 'isActive is required' }),
   isFeatured: z.boolean({ error: 'isFeatured is required' }),
   weight: z.number().min(0, 'Weight must be non-negative').optional(),

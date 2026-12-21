@@ -1,5 +1,7 @@
 import { ObjectId } from 'mongodb';
 
+export type ImageUrl = string;
+
 export type UserRole = 'customer' | 'store_manager' | 'admin';
 
 export type ProductUnit = 'kg' | 'gram' | 'litre' | 'piece' | 'dozen' | 'pack';
@@ -24,6 +26,7 @@ export interface Profile {
   betterAuthId: string;
   email: string;
   name: string;
+  image?: ImageUrl | null;
   phone?: string;
   role: UserRole;
   isActive: boolean;
@@ -41,6 +44,7 @@ export interface Store {
   slug: string;
   ownerId: ObjectId; // -> profiles._id
   description?: string;
+  image?: ImageUrl;
   isActive: boolean;
   acceptsCod: boolean;
   createdAt: Date;
@@ -53,6 +57,7 @@ export interface Category {
   slug: string;
   parentId: ObjectId | null; // self-reference -> categories._id
   storeId: ObjectId; // -> stores._id
+  image?: ImageUrl;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -71,7 +76,7 @@ export interface Product {
   unit: ProductUnit;
   categoryId?: ObjectId; // -> categories._id
   storeId: ObjectId; // -> stores._id
-  images: string[];
+  images: ImageUrl[];
   isActive: boolean;
   isFeatured: boolean;
   weight?: number;

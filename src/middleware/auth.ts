@@ -2,14 +2,14 @@ import { NextFunction, Request, Response } from 'express';
 import { asyncHandler } from './asyncHandler.js';
 import { sendError } from '../lib/response.js';
 import { getAuth } from '../auth/better-auth.js';
-import { Profile } from '../types/database.js';
+import { ImageUrl, Profile } from '../types/database.js';
 
 export interface AuthenticatedRequest extends Request {
   user: {
     id: string;
     email: string;
     name: string;
-    image?: string | null;
+    image?: ImageUrl | null;
     emailVerified: boolean;
     createdAt: Date;
     updatedAt: Date;

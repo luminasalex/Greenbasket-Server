@@ -3,6 +3,7 @@ import { mongodbAdapter } from '@better-auth/mongo-adapter';
 import { toNodeHandler } from 'better-auth/node';
 import { Db, MongoClient } from 'mongodb';
 import { ProfileRepository } from '../db/repositories/profileRepository.js';
+import { ImageUrlSchema } from '../validators/schemas.js';
 import { Profile, UserRole } from '../types/database.js';
 
 /**
@@ -80,9 +81,14 @@ export function createAuth(db: Db, client?: MongoClient) {
            * role other than `customer`/`store_manager`) causes the request
            * to be rejected, so no user and no profile are created.
            */
-          before: async (_user, context) => {
-            const role = (context as { body?: { role?: unknown } } | null)?.body?.role;
+          before: async (user, context) => {
+            const body = (context as { body?: { role?: unknown; image?: unknown } } | null)?.body;
+            const role = body?.role;
             validatePublicRegistrationRole(role);
+
+            if (!ImageUrlSchema.safeParse(body?.image ?? user.image).success) {
+              throw new Error('A valid HTTP(S) avatar image URL is required.');
+            }
           },
           /**
            * Create the linked business profile after a user registers, using
@@ -94,7 +100,9 @@ export function createAuth(db: Db, client?: MongoClient) {
            * retries never create duplicate profiles.
            */
           after: async (user, context) => {
-            const rawRole = (context as { body?: { role?: unknown } } | null)?.body?.role;
+            const body = (context as { body?: { role?: unknown; image?: unknown } } | null)?.body;
+            const rawRole = body?.role;
+            const image = ImageUrlSchema.parse(body?.image ?? user.image);
             // `before` already rejected unsupported roles; anything else
             // (including `admin` or a missing role) defaults to `customer`.
             const role = PUBLIC_REGISTRATION_ROLES.includes(rawRole as UserRole)
@@ -108,6 +116,7 @@ export function createAuth(db: Db, client?: MongoClient) {
               betterAuthId: user.id,
               email: user.email,
               name: user.name ?? user.email,
+              image,
               role,
               isActive: true,
               isApproved: role === 'customer',
