@@ -1,6 +1,8 @@
+import express from 'express';
 import { createServer } from 'http';
-import { connectToDatabase, closeDatabase, verifyConnection } from './config/db.js';
+import { connectToDatabase, closeDatabase, verifyConnection, getDatabase } from './config/db.js';
 import { app } from './app.js';
+import { createAuth, initAuthHandler, authHandler } from './auth/better-auth.js';
 
 const PORT = Number(process.env.PORT) || 4000;
 
@@ -8,7 +10,9 @@ async function start() {
   try {
     const mongoUri = process.env.MONGODB_URI;
     if (!mongoUri || !/^mongodb(?:\+srv)?:\/\//.test(mongoUri)) {
-      throw new Error('MONGODB_URI must be set and start with mongodb:// or mongodb+srv://');
+      throw new Error(
+        'MONGODB_URI must be set and start with mongodb:// or mongodb+srv://'
+      );
     }
 
     const dbName = process.env.MONGODB_DB_NAME || 'greenbasket';
@@ -16,7 +20,18 @@ async function start() {
     await verifyConnection();
     console.log(`MongoDB connected and verified (database: ${dbName})`);
 
+    // Initialize Better Auth after MongoDB connection
+    const authInstance = createAuth(getDatabase());
+    initAuthHandler(authInstance);
+
     const server = createServer(app);
+
+    // Better Auth handler must be mounted BEFORE express.json()
+    app.use('/api/auth/*', authHandler!);
+
+    // Body parsing comes AFTER Better Auth handler
+    app.use(express.json());
+    app.use(express.urlencoded({ extended: true }));
 
     server.listen(PORT, () => {
       console.log(`GreenBasket server running on http://localhost:${PORT}`);

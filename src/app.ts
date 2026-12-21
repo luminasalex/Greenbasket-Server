@@ -20,9 +20,8 @@ app.use(securityMiddleware());
 app.use(corsMiddleware);
 app.use(mongoSanitize());
 
-// Body parsing
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Note: express.json() and express.urlencoded() are registered in src/index.ts
+// AFTER the Better Auth handler is mounted (required by Better Auth).
 
 // Logging
 app.use(requestLogger);
