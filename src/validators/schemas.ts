@@ -24,6 +24,7 @@ function isHttpImageUrl(value: string): boolean {
 
 export const ImageUrlSchema = z
   .string({ error: 'Image URL is required' })
+  .refine((value) => value === value.trim(), 'Image URL must not contain surrounding whitespace')
   .url('Image URL must be a valid absolute URL')
   .refine(isHttpImageUrl, 'Image URL must use http:// or https://');
 
