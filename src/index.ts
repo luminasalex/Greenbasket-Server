@@ -2,7 +2,7 @@ import express from 'express';
 import { createServer } from 'http';
 import { connectToDatabase, closeDatabase, verifyConnection, getDatabase } from './config/db.js';
 import { app } from './app.js';
-import { createAuth, toNodeHandler } from './auth/better-auth.js';
+import { createAuth, setAuthInstance, toNodeHandler } from './auth/better-auth.js';
 
 const PORT = Number(process.env.PORT) || 4000;
 
@@ -20,6 +20,7 @@ async function start() {
 
     // Initialize Better Auth after MongoDB connection
     const authInstance = createAuth(getDatabase());
+    setAuthInstance(authInstance);
 
     const server = createServer(app);
 

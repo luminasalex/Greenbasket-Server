@@ -57,3 +57,26 @@ export function createAuth(db: Db, client?: MongoClient) {
 }
 
 export { toNodeHandler };
+
+let authInstance: ReturnType<typeof createAuth> | null = null;
+
+/**
+ * Register the Better Auth instance after it has been created in src/index.ts.
+ * Required by authentication middleware to access `auth.api.getSession`.
+ */
+export function setAuthInstance(instance: ReturnType<typeof createAuth>): void {
+  authInstance = instance;
+}
+
+/**
+ * Return the initialized Better Auth instance.
+ * @throws {Error} if `setAuthInstance` has not been called yet.
+ */
+export function getAuth(): ReturnType<typeof createAuth> {
+  if (!authInstance) {
+    throw new Error(
+      'Auth not initialized. Call setAuthInstance() after createAuth() in src/index.ts.'
+    );
+  }
+  return authInstance;
+}
