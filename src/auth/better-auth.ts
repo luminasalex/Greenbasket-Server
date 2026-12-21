@@ -13,12 +13,13 @@ import { Db, MongoClient } from 'mongodb';
  *
  * @param db - Connected MongoDB Db instance
  * @param client - Optional MongoClient for transactions
+ * @returns Better Auth instance (use `toNodeHandler(auth)` for Express mounting)
  */
 export function createAuth(db: Db, client?: MongoClient) {
   return betterAuth({
     database: mongodbAdapter(db, { client }),
     secret: process.env.BETTER_AUTH_SECRET,
-    baseURL: process.env.BETTER_AUTH_URL,
+    baseURL: process.env.BETTER_AUTH_URL ? `${process.env.BETTER_AUTH_URL}/api/auth` : undefined,
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: false,
@@ -55,16 +56,4 @@ export function createAuth(db: Db, client?: MongoClient) {
   });
 }
 
-/**
- * Express handler for Better Auth routes.
- * Created after auth instance is initialized; mount at /api/auth/*
- * BEFORE express.json() in src/app.ts.
- */
-export let authHandler: ReturnType<typeof toNodeHandler> | null = null;
-
-/**
- * Initialize the auth handler. Call this after createAuth() in src/index.ts.
- */
-export function initAuthHandler(authInstance: ReturnType<typeof createAuth>): void {
-  authHandler = toNodeHandler(authInstance);
-}
+export { toNodeHandler };
