@@ -2,6 +2,37 @@ import { betterAuth } from 'better-auth';
 import { mongodbAdapter } from '@better-auth/mongo-adapter';
 import { toNodeHandler } from 'better-auth/node';
 import { Db, MongoClient } from 'mongodb';
+import { ProfileRepository } from '../db/repositories/profileRepository.js';
+import { Profile, UserRole } from '../types/database.js';
+
+/**
+ * Roles that may be selected during public (self-service) registration.
+ * `admin` is intentionally excluded and can only be assigned by an admin
+ * through the admin API (`PATCH /api/admin/users/:id/role`).
+ */
+const PUBLIC_REGISTRATION_ROLES: UserRole[] = ['customer', 'store_manager'];
+
+/**
+ * Validate and normalize a role submitted during public registration.
+ * Returns `undefined` when no role is provided (defaults to `customer`).
+ * @throws {Error} when an unsupported role (e.g. `admin`) is requested.
+ */
+function validatePublicRegistrationRole(role: unknown): UserRole | undefined {
+  if (role === undefined || role === null) return undefined;
+  if (PUBLIC_REGISTRATION_ROLES.includes(role as UserRole)) {
+    return role as UserRole;
+  }
+  throw new Error(`The "${String(role)}" role is not available for public registration.`);
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    'code' in error &&
+    (error as { code?: number }).code === 11000
+  );
+}
 
 /**
  * Create the Better Auth instance with the official MongoDB adapter.
@@ -16,6 +47,8 @@ import { Db, MongoClient } from 'mongodb';
  * @returns Better Auth instance (use `toNodeHandler(auth)` for Express mounting)
  */
 export function createAuth(db: Db, client?: MongoClient) {
+  const profileRepository = new ProfileRepository();
+
   return betterAuth({
     database: mongodbAdapter(db, { client }),
     secret: process.env.BETTER_AUTH_SECRET,
@@ -35,6 +68,63 @@ export function createAuth(db: Db, client?: MongoClient) {
       google: {
         clientId: process.env.GOOGLE_CLIENT_ID || '',
         clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+      },
+    },
+    databaseHooks: {
+      user: {
+        create: {
+          /**
+           * Gate public registration before the Better Auth user record is
+           * created. The role is read from the untrusted request body and is
+           * never trusted without server-side validation: `admin` (and any
+           * role other than `customer`/`store_manager`) causes the request
+           * to be rejected, so no user and no profile are created.
+           */
+          before: async (_user, context) => {
+            const role = (context as { body?: { role?: unknown } } | null)?.body?.role;
+            validatePublicRegistrationRole(role);
+          },
+          /**
+           * Create the linked business profile after a user registers, using
+           * `betterAuthId` to reference the Better Auth user. Runs for every
+           * user creation, so OAuth sign-ups also receive a profile.
+           *
+           * Idempotent: an existing profile for the same `betterAuthId` is
+           * left untouched, and duplicate-key races are tolerated, so
+           * retries never create duplicate profiles.
+           */
+          after: async (user, context) => {
+            const rawRole = (context as { body?: { role?: unknown } } | null)?.body?.role;
+            // `before` already rejected unsupported roles; anything else
+            // (including `admin` or a missing role) defaults to `customer`.
+            const role = PUBLIC_REGISTRATION_ROLES.includes(rawRole as UserRole)
+              ? (rawRole as UserRole)
+              : 'customer';
+
+            const existing = await profileRepository.findByBetterAuthId(user.id);
+            if (existing) return;
+
+            const profile = {
+              betterAuthId: user.id,
+              email: user.email,
+              name: user.name ?? user.email,
+              role,
+              isActive: true,
+              isApproved: role === 'customer',
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            } satisfies Omit<Profile, '_id'>;
+
+            try {
+              await profileRepository.create(profile);
+            } catch (error) {
+              if (isDuplicateKeyError(error)) return;
+              // Do not fail registration when profile creation fails: the
+              // auth user already exists and can still sign in. Log for ops.
+              console.error('Failed to create business profile after registration:', error);
+            }
+          },
+        },
       },
     },
     session: {
