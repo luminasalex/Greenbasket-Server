@@ -32,10 +32,10 @@ export function createAuth(db: Db, client?: MongoClient) {
       },
     },
     socialProviders: {
-      google: {
+      google: google({
         clientId: process.env.GOOGLE_CLIENT_ID || "",
         clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
-      },
+      }),
     },
     session: {
       expiresIn: 60 * 60 * 24 * 7, // 7 days
