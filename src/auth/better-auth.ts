@@ -1,8 +1,7 @@
-import { betterAuth } from "better-auth";
-import { mongodbAdapter } from "@better-auth/mongo-adapter";
-import { toNodeHandler } from "better-auth/node";
-import { google } from "better-auth/social-providers";
-import { Db, MongoClient } from "mongodb";
+import { betterAuth } from 'better-auth';
+import { mongodbAdapter } from '@better-auth/mongo-adapter';
+import { toNodeHandler } from 'better-auth/node';
+import { Db, MongoClient } from 'mongodb';
 
 /**
  * Create the Better Auth instance with the official MongoDB adapter.
@@ -32,10 +31,10 @@ export function createAuth(db: Db, client?: MongoClient) {
       },
     },
     socialProviders: {
-      google: google({
-        clientId: process.env.GOOGLE_CLIENT_ID || "",
-        clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
-      }),
+      google: {
+        clientId: process.env.GOOGLE_CLIENT_ID || '',
+        clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+      },
     },
     session: {
       expiresIn: 60 * 60 * 24 * 7, // 7 days
@@ -47,11 +46,11 @@ export function createAuth(db: Db, client?: MongoClient) {
       },
     },
     trustedOrigins: [
-      process.env.BETTER_AUTH_URL || "http://localhost:4000",
-      process.env.CORS_ORIGIN || "http://localhost:3000",
+      process.env.BETTER_AUTH_URL || 'http://localhost:4000',
+      process.env.CORS_ORIGIN || 'http://localhost:3000',
     ],
     logging: {
-      level: process.env.NODE_ENV === "development" ? "debug" : "error",
+      level: process.env.NODE_ENV === 'development' ? 'debug' : 'error',
     },
   });
 }

@@ -10,9 +10,7 @@ async function start() {
   try {
     const mongoUri = process.env.MONGODB_URI;
     if (!mongoUri || !/^mongodb(?:\+srv)?:\/\//.test(mongoUri)) {
-      throw new Error(
-        'MONGODB_URI must be set and start with mongodb:// or mongodb+srv://'
-      );
+      throw new Error('MONGODB_URI must be set and start with mongodb:// or mongodb+srv://');
     }
 
     const dbName = process.env.MONGODB_DB_NAME || 'greenbasket';
