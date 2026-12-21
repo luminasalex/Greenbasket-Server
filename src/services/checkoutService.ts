@@ -14,8 +14,12 @@
 
 import { ObjectId } from 'mongodb';
 import { carts, products } from '../db/collections.js';
-import { Order, OrderItem, Payment, PaymentProvider } from '../types/database.js';
-import { calculateOrderPrices, placeOrderTransaction, getCartItemCount, calculateCartTotal } from './orderService.js';
+import { Order, OrderItem, Payment, PaymentProvider, Product } from '../types/database.js';
+import {
+  calculateOrderPrices,
+  placeOrderTransaction,
+} from './orderService.js';
+import { getCartItemCount, calculateCartTotal } from './cartService.js';
 import { sendError, sendSuccess } from '../lib/response.js';
 
 /**
@@ -66,7 +70,7 @@ export async function executeCheckout(
   }
 
   // Prepare cart items for order placement
-  const cartItems = cart.items.map((item): CartItem => ({
+  const cartItems = cart.items.map((item): { productId: ObjectId; quantity: number; priceAtAdd: number } => ({
     productId: item.productId,
     quantity: item.quantity,
     priceAtAdd: item.priceAtAdd,
@@ -87,15 +91,7 @@ export async function executeCheckout(
   }
 
   // Build the response with order details
-  const orderDetails = result.orders.map((order) => ({
-    orderId: order._id,
-    order,
-    paymentId: result.paymentIds.find(
-      (pid) => /* match by orderId */ true
-    ) as ObjectId,
-  }));
-
-  // Simplify: pair each order with its payment ID by index
+  // Pair each order with its corresponding payment ID by index
   const pairedOrders = result.orders.map((order, index) => ({
     orderId: order._id,
     order,
@@ -111,7 +107,9 @@ export async function executeCheckout(
 /**
  * Get checkout summary for the user's cart (prices recalculated server-side).
  */
-export function getCheckoutSummary(userId: ObjectId): {
+export async function getCheckoutSummaryAsync(
+  userId: ObjectId
+): Promise<{
   cartItemCount: number;
   subtotal: number;
   tax: number;
@@ -123,8 +121,8 @@ export function getCheckoutSummary(userId: ObjectId): {
     productCount: number;
     estimatedTotal: number;
   }>;
-} => {
-  const cart = carts().findOne({ userId });
+}> {
+  const cart = await carts().findOne({ userId });
   if (!cart || !cart.items || cart.items.length === 0) {
     return {
       cartItemCount: 0,
@@ -137,6 +135,7 @@ export function getCheckoutSummary(userId: ObjectId): {
     };
   }
 
+  // Build cart items array for price calculation
   const cartItems = cart.items.map((item): { productId: ObjectId; quantity: number; priceAtAdd: number } => ({
     productId: item.productId,
     quantity: item.quantity,
@@ -145,9 +144,10 @@ export function getCheckoutSummary(userId: ObjectId): {
 
   // Resolve products
   const productMap = new Map<ObjectId, Product>();
-  cartItems.forEach((item) =>
-    products().findOne({ _id: item.productId }).then((p) => p && productMap.set(item.productId, p))
-  );
+  cartItems.forEach((item) => {
+    const product = products().findOne({ _id: item.productId });
+    if (product) productMap.set(item.productId, product);
+  });
 
   // Calculate prices
   const { priceCalc, itemsByStore } = calculateOrderPrices(
@@ -159,7 +159,7 @@ export function getCheckoutSummary(userId: ObjectId): {
   );
 
   return {
-    cartItemCount: cart.items.reduce((sum, item) => sum + item.quantity, 0),
+    cartItemCount: getCartItemCount(cart),
     subtotal: priceCalc.subtotal,
     tax: priceCalc.tax,
     shippingFee: priceCalc.shippingFee,
@@ -170,10 +170,13 @@ export function getCheckoutSummary(userId: ObjectId): {
         storeId,
         productCount: items.length,
         estimatedTotal: items.reduce(
-          (sum, item) => sum + productMap.get(item.productId)?.price * item.quantity ?? 0,
+          (sum, item) => {
+            const product = productMap.get(item.productId);
+            return sum + (product?.price ?? 0) * item.quantity;
+          },
           0
         ),
       })
     ),
   };
-};
+}

@@ -14,9 +14,25 @@
  */
 
 import { ObjectId, ClientSession } from 'mongodb';
-import { products, orders, payments, carts } from '../db/collections.js';
-import { Product, CartItem, Order, OrderItem, Payment, PaymentProvider } from '../types/database.js';
-import { checkStock, deductStock } from './productService.js';
+import {
+  products,
+  orders,
+  payments,
+  carts,
+  getDatabase,
+  getMongoClient,
+} from '../db/collections.js';
+import {
+  Product,
+  CartItem,
+  Order,
+  OrderItem,
+  Payment,
+  PaymentProvider,
+  OrderStatus,
+  PaymentStatus,
+} from '../types/database.js';
+import { checkStock, deductStock, addStock } from './productService.js';
 import { sendError, sendSuccess } from '../lib/response.js';
 
 /**
@@ -136,13 +152,17 @@ export async function placeOrderTransaction(
     throw new Error(`Insufficient stock for: ${errorMessages}`);
   }
 
-  // If no session provided, start a new one
+  // If no session provided, start a new one using the MongoClient
   let sessionObj: ClientSession | undefined;
   let transactionStarted = false;
 
   if (!session) {
-    sessionObj = await products().startSession();
-    await sessionObj.startTransaction();
+    const client = getMongoClient();
+    if (!client) {
+      throw new Error('MongoDB client not connected');
+    }
+    sessionObj = await client.startSession();
+    sessionObj.startTransaction();
     transactionStarted = true;
   }
 
@@ -205,8 +225,8 @@ export async function placeOrderTransaction(
         shippingFee: priceCalc.shippingFee,
         discount: priceCalc.discount,
         total: priceCalc.total,
-        status: 'pending',
-        paymentStatus: 'pending',
+        status: 'pending' as OrderStatus,
+        paymentStatus: 'pending' as PaymentStatus,
         paymentProvider,
         paymentId: undefined,
         address,
@@ -229,7 +249,7 @@ export async function placeOrderTransaction(
         userId,
         amount: priceCalc.total,
         currency: 'USD',
-        status: 'pending',
+        status: 'pending' as PaymentStatus,
         provider: paymentProvider,
         transactionId: undefined,
         valId: undefined,
@@ -268,7 +288,7 @@ export async function placeOrderTransaction(
     };
   } catch (error) {
     // Abort the transaction on any failure
-    const abortSession = session || (await products().startSession());
+    const abortSession = session || (await getMongoClient()?.startSession());
     if (abortSession) {
       await abortSession.abortTransaction();
       await abortSession.endSession();
@@ -283,13 +303,16 @@ export async function placeOrderTransaction(
  * Stock is refunded (incremented) upon cancellation.
  */
 export async function cancelOrder(
-  orderId: ObjectId | string,
+  orderId: ObjectId,
   userId: ObjectId
-): Promise<{ success: boolean; order?: Order; refundedItems: Array<{ productId: ObjectId; quantity: number }> } | { error: string; status: number }> {
+): Promise<{
+  success: boolean;
+  order: Order | undefined;
+  refundedItems: Array<{ productId: ObjectId; quantity: number }>;
+}> | { error: string; status: number } {
   const pid = typeof orderId === 'string' ? new ObjectId(orderId) : orderId;
 
-  // Find the order by ID - need access to orders collection
-  // We'll use the orders collection directly
+  // Find the order by ID and verify ownership
   const order = await orders().findOne({ _id: pid, userId });
   if (!order) {
     return { error: 'Order not found', status: 404 };
@@ -319,7 +342,7 @@ export async function cancelOrder(
     { _id: pid },
     {
       $set: {
-        status: 'cancelled' as Order['status'],
+        status: 'cancelled' as OrderStatus,
         updatedAt: new Date(),
       },
     }
@@ -327,7 +350,7 @@ export async function cancelOrder(
 
   return {
     success: true,
-    order: { ...order, status: 'cancelled' as Order['status'] },
+    order: { ...order, status: 'cancelled' as OrderStatus } as Order,
     refundedItems,
   };
 }
@@ -335,7 +358,7 @@ export async function cancelOrder(
 /**
  * Get order by ID for a specific user (ownership enforced).
  */
-export async function getOrderById(userId: ObjectId, orderId: ObjectId | string): Promise<Order | null> {
+export async function getOrderById(userId: ObjectId, orderId: ObjectId): Promise<Order | null> {
   const pid = typeof orderId === 'string' ? new ObjectId(orderId) : orderId;
   return orders().findOne({ _id: pid, userId });
 }

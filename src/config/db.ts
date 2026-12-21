@@ -39,6 +39,14 @@ export function getDatabase(): Db {
 }
 
 /**
+ * Return the MongoClient instance (for session creation in services).
+ * Returns null if not connected.
+ */
+export function getMongoClient(): MongoClient | null {
+  return client;
+}
+
+/**
  * Minimal connection verification: ping the database to confirm connectivity.
  */
 export async function verifyConnection(): Promise<void> {

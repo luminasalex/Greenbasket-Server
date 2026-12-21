@@ -14,17 +14,19 @@ import { NonNegativeIntSchema, NonNegativeNumberSchema } from '../validators/sch
 import { sendError, sendSuccess } from '../lib/response.js';
 
 /**
- * Validate query parameters for product search/filter.
- * Accepts only whitelisted, safe query parameters.
+ * Validate a non-negative number (floating point allowed).
  */
-const validateProductQuery = (query: Record<string, unknown>) => {
-  const result = NonNegativeNumberSchema.safeParse(Number(query?.priceMin));
-  if (!result.success && query?.priceMin !== undefined) {
-    // priceMin is optional; if provided it must be valid
-    throw new Error('priceMin must be a non-negative number');
-  }
-  // Similarly validate priceMax, stock, etc.
-  // We'll do inline validation in the service functions.
+const parseNonNegativeNumber = (value: unknown): number | null => {
+  const result = NonNegativeNumberSchema.safeParse(value);
+  return result.success ? result.data : null;
+};
+
+/**
+ * Validate a non-negative integer.
+ */
+const parseNonNegativeInt = (value: unknown): number | null => {
+  const result = NonNegativeIntSchema.safeParse(value);
+  return result.success ? result.data : null;
 };
 
 /**
@@ -67,27 +69,41 @@ export async function searchProducts(
 
   // Price range
   if (filters.minPrice !== undefined && filters.minPrice !== null) {
-    const result = NonNegativeNumberSchema.safeParse(filters.minPrice);
-    if (result.success) filter.price = { ...filter.price, $gte: filters.minPrice };
+    const parsed = parseNonNegativeNumber(filters.minPrice);
+    if (parsed !== null) {
+      (filter as Record<string, unknown>).price = {
+        ...((filter as Record<string, unknown>).price || {}),
+        $gte: parsed,
+      };
+    }
   }
   if (filters.maxPrice !== undefined && filters.maxPrice !== null) {
-    const result = NonNegativeNumberSchema.safeParse(filters.maxPrice);
-    if (result.success) {
-      if (!filter.price) filter.price = {};
-      filter.price.$lte = filters.maxPrice;
+    const parsed = parseNonNegativeNumber(filters.maxPrice);
+    if (parsed !== null) {
+      if (!((filter as Record<string, unknown>).price)) {
+        ;(filter as Record<string, unknown>).price = {};
+      }
+      ;(filter as Record<string, unknown>).price.$lte = parsed;
     }
   }
 
   // Stock range
   if (filters.minStock !== undefined && filters.minStock !== null) {
-    const result = NonNegativeIntSchema.safeParse(filters.minStock);
-    if (result.success) filter.stock = { ...filter.stock, $gte: filters.minStock };
+    const parsed = parseNonNegativeInt(filters.minStock);
+    if (parsed !== null) {
+      (filter as Record<string, unknown>).stock = {
+        ...((filter as Record<string, unknown>).stock || {}),
+        $gte: parsed,
+      };
+    }
   }
   if (filters.maxStock !== undefined && filters.maxStock !== null) {
-    const result = NonNegativeIntSchema.safeParse(filters.maxStock);
-    if (result.success) {
-      if (!filter.stock) filter.stock = {};
-      filter.stock.$lte = filters.maxStock;
+    const parsed = parseNonNegativeInt(filters.maxStock);
+    if (parsed !== null) {
+      if (!((filter as Record<string, unknown>).stock)) {
+        ;(filter as Record<string, unknown>).stock = {};
+      }
+      ;(filter as Record<string, unknown>).stock.$lte = parsed;
     }
   }
 
@@ -126,7 +142,7 @@ export async function searchProducts(
 
   // Execute query with pagination
   const productCursor = products()
-    .find(filter)
+    .find(filter as any)
     .skip(skip)
     .limit(limit)
     .sort({ createdAt: -1 });
@@ -230,12 +246,12 @@ export async function checkStock(
  * Get low-stock products below a threshold.
  */
 export async function getLowStockProducts(threshold: number): Promise<Product[]> {
-  const result = NonNegativeIntSchema.safeParse(threshold);
-  if (!result.success) {
+  const parsed = parseNonNegativeInt(threshold);
+  if (parsed === null) {
     throw new Error('Threshold must be a non-negative integer');
   }
   return products()
-    .find({ stock: { $lt: result.data }, isActive: true })
+    .find({ stock: { $lt: parsed }, isActive: true })
     .toArray();
 }
 
@@ -287,5 +303,3 @@ export async function deductStock(productId: ObjectId | string, quantity: number
 
   return { success: true, newStock: result.stock };
 }
-
-export { validateProductQuery };

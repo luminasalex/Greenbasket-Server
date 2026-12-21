@@ -74,6 +74,9 @@ export const INDEXES: Record<keyof typeof COLLECTIONS, IndexSpec[]> = {
  * Return the connected database instance.
  * Delegates to config/db so connection state and error handling live in one place.
  */
+export { getDatabase } from '../config/db.js';
+export { getMongoClient } from '../config/db.js';
+
 export function getDb(): Db {
   return getDatabase();
 }

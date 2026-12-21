@@ -11,9 +11,10 @@
  */
 
 import { ObjectId } from 'mongodb';
+import { Cart, CartItem } from '../types/database.js';
 import { carts } from '../db/collections.js';
 import { products } from '../db/collections.js';
-import { Product, Cart, CartItem } from '../types/database.js';
+import { Product } from '../types/database.js';
 import { checkStock, deductStock, addStock } from './productService.js';
 import { sendError, sendSuccess } from '../lib/response.js';
 
@@ -69,20 +70,21 @@ export async function addItemToCart(
     priceAtAdd: finalPriceAtAdd,
   };
 
-  // Get or create the cart
+  // Get or create the cart — do NOT include _id when creating fresh
   let cart = await carts().findOne({ userId });
+  // Cart may be null; initialize if needed
   if (!cart) {
     cart = {
       _id: undefined,
       userId,
       items: [],
       updatedAt: new Date(),
-    };
+    } as Cart;
   }
 
   // Add or update the item in the cart
   const existingItemIndex = cart.items.findIndex(
-    (item) => item.productId.toString() === pid.toString()
+    (itm) => itm.productId.toString() === pid.toString()
   );
 
   if (existingItemIndex >= 0) {
@@ -103,7 +105,13 @@ export async function addItemToCart(
     { upsert: true, returnDocument: 'after' }
   );
 
-  const savedCart = result.value as Cart;
+  // Handle the result.value type properly
+  // result.value is Cart | null; type assertion needed
+  let savedCart: Cart | null = result.value as Cart | null;
+  if (!savedCart) {
+    // Fallback: return what we built
+    return { cart, item: newItem };
+  }
   return { cart: savedCart, item: newItem };
 }
 
@@ -169,6 +177,9 @@ export async function updateItemQuantity(
   await carts().updateOne({ userId }, { $set: { items: cart.items, updatedAt: cart.updatedAt } });
 
   const updatedCart = await carts().findOne({ userId });
+  if (!updatedCart) {
+    return { cart, item: cart.items[itemIndex] || undefined as CartItem | undefined };
+  }
   return { cart: updatedCart, item: cart.items[itemIndex] || undefined };
 }
 
@@ -199,7 +210,8 @@ export async function removeItemFromCart(
 
   await carts().updateOne({ userId }, { $set: { items: cart.items, updatedAt: cart.updatedAt } });
 
-  return carts().findOne({ userId });
+  const result = await carts().findOne({ userId });
+  return result ?? cart;
 }
 
 /**
