@@ -8,7 +8,10 @@ import { AuthenticatedRequest } from './auth.js';
 export function createManagerApproval(
   dependencies: {
     profileRepository?: Pick<ProfileRepository, 'findByBetterAuthId' | 'assignStoreIfMissing'>;
-    storeRepository?: Pick<StoreRepository, 'findActiveByOwnerId'>;
+    storeRepository?: Pick<
+      StoreRepository,
+      'findActiveByOwnerId' | 'findByOwnerId' | 'findOrCreateDefaultForOwner'
+    >;
   } = {}
 ) {
   return asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -34,8 +37,12 @@ export function createManagerApproval(
     }
 
     if (profile.isActive && !profile.storeId && profile._id) {
-      const ownedStore = await storeRepository.findActiveByOwnerId(profile._id);
-      if (ownedStore?._id) {
+      let ownedStore = await storeRepository.findActiveByOwnerId(profile._id);
+      if (!ownedStore && !(await storeRepository.findByOwnerId(profile._id))) {
+        ownedStore = await storeRepository.findOrCreateDefaultForOwner(profile._id, profile.name);
+      }
+
+      if (ownedStore?._id && ownedStore.isActive) {
         profile =
           (await profileRepository.assignStoreIfMissing(profile._id, ownedStore._id)) ?? profile;
       }

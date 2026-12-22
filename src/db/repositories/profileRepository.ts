@@ -34,7 +34,7 @@ export class ProfileRepository extends BaseRepository<Profile> {
       role: 'store_manager',
       isActive: true,
       isApproved: true,
-      storeId: { $exists: false },
+      $or: [{ storeId: { $exists: false } }, { storeId: { $type: 'null' } }],
     };
     const result = await this.collection.findOneAndUpdate(
       filter,
