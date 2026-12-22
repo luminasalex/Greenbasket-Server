@@ -13,6 +13,11 @@ import {
   orderSchema,
   paymentSchema,
   ImageUrlSchema,
+  adminUserListQuerySchema,
+  adminPaymentListQuerySchema,
+  adminManagerApprovalBodySchema,
+  adminUserActiveBodySchema,
+  adminRecordIdParamsSchema,
 } from './schemas.js';
 
 function isValid(
@@ -215,6 +220,52 @@ test('ImageUrlSchema rejects non-HTTP(S) URLs', () => {
   assert.equal(isValid(ImageUrlSchema, '/local/path.png'), false);
   assert.equal(isValid(ImageUrlSchema, 'blob:https://example.com/x'), false);
   assert.equal(isValid(ImageUrlSchema, '  https://cdn.example.com/img.png  '), false);
+});
+
+test('admin user list query validates pagination, role, and explicit status filters', () => {
+  assert.deepEqual(
+    adminUserListQuerySchema.parse({
+      page: '2',
+      limit: '50',
+      role: 'store_manager',
+      isActive: 'false',
+      isApproved: 'false',
+    }),
+    {
+      page: 2,
+      limit: 50,
+      role: 'store_manager',
+      isActive: false,
+      isApproved: false,
+    }
+  );
+  assert.equal(isValid(adminUserListQuerySchema, { page: '0' }), false);
+  assert.equal(isValid(adminUserListQuerySchema, { limit: '101' }), false);
+  assert.equal(isValid(adminUserListQuerySchema, { role: 'owner' }), false);
+  assert.equal(isValid(adminUserListQuerySchema, { isActive: 'yes' }), false);
+  assert.equal(isValid(adminUserListQuerySchema, { adminId: 'forged' }), false);
+});
+
+test('admin payment and mutation schemas reject invalid values and identity fields', () => {
+  assert.equal(
+    isValid(adminPaymentListQuerySchema, {
+      page: '1',
+      limit: '20',
+      status: 'paid',
+      provider: 'cod',
+    }),
+    true
+  );
+  assert.equal(isValid(adminPaymentListQuerySchema, { status: 'authorized' }), false);
+  assert.equal(isValid(adminPaymentListQuerySchema, { provider: 'stripe' }), false);
+  assert.equal(isValid(adminManagerApprovalBodySchema, { isApproved: false }), true);
+  assert.equal(
+    isValid(adminManagerApprovalBodySchema, { isApproved: false, role: 'admin' }),
+    false
+  );
+  assert.equal(isValid(adminUserActiveBodySchema, { isActive: false }), true);
+  assert.equal(isValid(adminUserActiveBodySchema, { isActive: 'false' }), false);
+  assert.equal(isValid(adminRecordIdParamsSchema, { id: 'not-an-object-id' }), false);
 });
 
 test('addressSchema no longer requires or trusts a client-provided userId', () => {

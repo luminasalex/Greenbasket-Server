@@ -463,6 +463,51 @@ export const customerDashboardOrdersQuerySchema = z.object({
 export type CustomerDashboardOrdersQuery = z.infer<typeof customerDashboardOrdersQuerySchema>;
 
 // ---------------------------------------------------------------------------
+// Admin API query and mutation validation
+// ---------------------------------------------------------------------------
+
+const AdminBooleanQuerySchema = z.enum(['true', 'false']).transform((value) => value === 'true');
+
+export const adminUserListQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).max(1_000_000).optional().default(1),
+    limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+    role: z.enum(['customer', 'store_manager', 'admin'] as const).optional(),
+    isActive: AdminBooleanQuerySchema.optional(),
+    isApproved: AdminBooleanQuerySchema.optional(),
+  })
+  .strict();
+
+export type AdminUserListQuery = z.infer<typeof adminUserListQuerySchema>;
+
+export const adminPaymentListQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).max(1_000_000).optional().default(1),
+    limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+    status: z.enum(['pending', 'paid', 'failed', 'refunded'] as const).optional(),
+    provider: z.enum(['sslcommerz', 'cod'] as const).optional(),
+  })
+  .strict();
+
+export type AdminPaymentListQuery = z.infer<typeof adminPaymentListQuerySchema>;
+
+export const adminRecordIdParamsSchema = z.object({
+  id: ObjectIdSchema,
+});
+
+export const adminManagerApprovalBodySchema = z
+  .object({
+    isApproved: z.boolean(),
+  })
+  .strict();
+
+export const adminUserActiveBodySchema = z
+  .object({
+    isActive: z.boolean(),
+  })
+  .strict();
+
+// ---------------------------------------------------------------------------
 // Exported schema registry (all 8 resources)
 // ---------------------------------------------------------------------------
 
