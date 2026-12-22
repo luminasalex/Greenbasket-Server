@@ -26,6 +26,11 @@ import {
   managerStockAdjustmentSchema,
   managerOrderListQuerySchema,
   managerOrderStatusBodySchema,
+  geminiChatRequestSchema,
+  geminiMealPlanRequestSchema,
+  geminiRecommendationRouteSchema,
+  geminiShoppingListRequestSchema,
+  geminiUnitGuidanceRequestSchema,
 } from './schemas.js';
 
 function isValid(
@@ -350,6 +355,43 @@ test('ImageUrlSchema rejects non-HTTP(S) URLs', () => {
   assert.equal(isValid(ImageUrlSchema, '/local/path.png'), false);
   assert.equal(isValid(ImageUrlSchema, 'blob:https://example.com/x'), false);
   assert.equal(isValid(ImageUrlSchema, '  https://cdn.example.com/img.png  '), false);
+});
+
+test('Gemini route schemas validate bounded task inputs and reject client-supplied catalog data', () => {
+  assert.equal(
+    isValid(geminiChatRequestSchema, { messages: [{ role: 'user', text: 'Need dinner ideas' }] }),
+    true
+  );
+  assert.equal(
+    isValid(geminiChatRequestSchema, {
+      messages: [
+        { role: 'user', text: 'Need dinner ideas' },
+        { role: 'assistant', text: 'What ingredients?' },
+      ],
+    }),
+    false
+  );
+  assert.equal(isValid(geminiRecommendationRouteSchema, { query: 'fresh fruit' }), true);
+  assert.equal(
+    isValid(geminiRecommendationRouteSchema, {
+      query: 'fresh fruit',
+      products: [{ id: 'forged', price: 0.01 }],
+    }),
+    false
+  );
+  assert.equal(
+    isValid(geminiShoppingListRequestSchema, { items: [{ name: 'Apples', quantity: '2 kg' }] }),
+    true
+  );
+  assert.equal(isValid(geminiMealPlanRequestSchema, { days: 15, servings: 2 }), false);
+  assert.equal(
+    isValid(geminiUnitGuidanceRequestSchema, {
+      productName: 'Flour',
+      quantity: 0,
+      unit: 'cups',
+    }),
+    false
+  );
 });
 
 test('admin user list query validates pagination, role, and explicit status filters', () => {

@@ -37,6 +37,92 @@ export const ImageUrlSchema = z
   .url('Image URL must be a valid absolute URL')
   .refine(isHttpImageUrl, 'Image URL must use http:// or https://');
 
+const geminiChatMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  text: z.string().trim().min(1).max(4_000),
+});
+
+export const geminiChatRequestSchema = z
+  .object({
+    messages: z.array(geminiChatMessageSchema).min(1).max(20),
+  })
+  .strict()
+  .superRefine(({ messages }, context) => {
+    const totalLength = messages.reduce((length, message) => length + message.text.length, 0);
+    if (totalLength > 12_000) {
+      context.addIssue({ code: 'custom', path: ['messages'], message: 'Conversation is too long' });
+    }
+    if (messages[messages.length - 1]?.role !== 'user') {
+      context.addIssue({
+        code: 'custom',
+        path: ['messages'],
+        message: 'The latest conversation message must be from the user',
+      });
+    }
+  });
+
+export const geminiRecommendationRouteSchema = z
+  .object({
+    query: z.string().trim().min(1).max(1_000),
+  })
+  .strict();
+
+export const geminiRecommendationRequestSchema = z
+  .object({
+    query: z.string().trim().min(1).max(1_000),
+    products: z
+      .array(
+        z
+          .object({
+            id: z.string().trim().min(1).max(128),
+            name: z.string().trim().min(1).max(160),
+            description: z.string().trim().max(500).optional(),
+            price: z.number().finite().nonnegative(),
+            unit: z.string().trim().min(1).max(40),
+            stock: z.number().int().nonnegative(),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(50),
+  })
+  .strict();
+
+export const geminiShoppingListRequestSchema = z
+  .object({
+    items: z
+      .array(
+        z
+          .object({
+            name: z.string().trim().min(1).max(120),
+            quantity: z.string().trim().min(1).max(60).optional(),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(50),
+    preferences: z.string().trim().max(1_000).optional(),
+  })
+  .strict();
+
+export const geminiMealPlanRequestSchema = z
+  .object({
+    days: z.number().int().min(1).max(14),
+    servings: z.number().int().min(1).max(20),
+    preferences: z.string().trim().max(1_000).optional(),
+    dietaryRestrictions: z.array(z.string().trim().min(1).max(100)).max(10).optional(),
+  })
+  .strict();
+
+export const geminiUnitGuidanceRequestSchema = z
+  .object({
+    productName: z.string().trim().min(1).max(160),
+    quantity: z.number().finite().positive().max(100_000),
+    unit: z.string().trim().min(1).max(40),
+    question: z.string().trim().min(1).max(1_000).optional(),
+  })
+  .strict();
+
 /**
  * Reusable non-negative number validator.
  */
