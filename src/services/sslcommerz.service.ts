@@ -78,6 +78,12 @@ export interface SslCommerzStore {
     transactionId: string,
     updatedAt: Date
   ): Promise<boolean>;
+  markPaymentInitiationFailed(
+    paymentId: ObjectId,
+    orderId: ObjectId,
+    transactionId: string,
+    updatedAt: Date
+  ): Promise<boolean>;
   withTransaction<T>(work: (transaction: SslCommerzTransaction) => Promise<T>): Promise<T>;
 }
 
@@ -85,7 +91,7 @@ type FetchGateway = typeof fetch;
 
 function getRequiredEnvironmentValue(env: NodeJS.ProcessEnv, key: string): string {
   const value = env[key]?.trim();
-  if (!value || value.startsWith('<')) {
+  if (!value || (value.startsWith('<') && value.endsWith('>'))) {
     throw new ServiceError(`SSLCommerz sandbox configuration is missing ${key}`, 503);
   }
   return value;
@@ -223,6 +229,49 @@ function createMongoStore(): SslCommerzStore {
         { $set: { transactionId, updatedAt } }
       );
       return result.modifiedCount === 1;
+    },
+    async markPaymentInitiationFailed(paymentId, orderId, transactionId, updatedAt) {
+      const client = getMongoClient();
+      if (!client) throw new ServiceError('MongoDB client not connected', 503);
+
+      const session = client.startSession();
+      try {
+        session.startTransaction();
+        const paymentUpdate = await payments().updateOne(
+          {
+            _id: paymentId,
+            orderId,
+            provider: 'sslcommerz',
+            status: 'pending',
+            transactionId,
+          },
+          { $set: { status: 'failed', updatedAt } },
+          { session }
+        );
+        const orderUpdate =
+          paymentUpdate.matchedCount === 1
+            ? await orders().updateOne(
+                {
+                  _id: orderId,
+                  paymentId,
+                  paymentProvider: 'sslcommerz',
+                  paymentStatus: 'pending',
+                },
+                { $set: { paymentStatus: 'failed', updatedAt } },
+                { session }
+              )
+            : null;
+        if (orderUpdate?.matchedCount !== 1) {
+          throw new ServiceError('Payment changed while initiation was processing', 409);
+        }
+        await session.commitTransaction();
+        return true;
+      } catch (error) {
+        if (session.inTransaction()) await session.abortTransaction();
+        throw error;
+      } finally {
+        await session.endSession();
+      }
     },
     async withTransaction<T>(work: (transaction: SslCommerzTransaction) => Promise<T>) {
       const client = getMongoClient();
@@ -383,10 +432,6 @@ export function createSslCommerzService(
 
       const config = getConfig();
       const transactionId = makeTransactionId();
-      if (!(await store.assignTransactionId(payment._id!, transactionId, now()))) {
-        throw new ServiceError('Payment changed while initiation was processing', 409);
-      }
-
       const payload = new URLSearchParams({
         store_id: config.storeId,
         store_passwd: config.storePassword,
@@ -409,6 +454,10 @@ export function createSslCommerzService(
         cus_phone: requireCallbackAddress(order, 'phone'),
       });
 
+      if (!(await store.assignTransactionId(payment._id!, transactionId, now()))) {
+        throw new ServiceError('Payment changed while initiation was processing', 409);
+      }
+
       const response = await fetchGateway(fetcher, SANDBOX_INIT_URL, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -419,6 +468,11 @@ export function createSslCommerzService(
         throw new ServiceError('SSLCommerz sandbox returned an invalid initiation response', 502);
       }
       const gatewayResponse = body as SslCommerzGatewayResponse;
+      const gatewayStatus = gatewayResponse.status?.toUpperCase();
+      if (gatewayStatus === 'FAILED' || gatewayStatus === 'FAIL') {
+        await store.markPaymentInitiationFailed(payment._id!, order._id, transactionId, now());
+        throw new ServiceError('SSLCommerz sandbox could not initialize the payment', 502);
+      }
       let checkoutUrl: URL;
       try {
         checkoutUrl = new URL(gatewayResponse.GatewayPageURL ?? '');
@@ -426,7 +480,7 @@ export function createSslCommerzService(
         throw new ServiceError('SSLCommerz sandbox did not return a valid checkout URL', 502);
       }
       if (
-        gatewayResponse.status?.toUpperCase() !== 'SUCCESS' ||
+        gatewayStatus !== 'SUCCESS' ||
         checkoutUrl.protocol !== 'https:' ||
         checkoutUrl.hostname !== 'sandbox.sslcommerz.com'
       ) {
