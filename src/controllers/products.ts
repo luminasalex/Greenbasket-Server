@@ -1,38 +1,43 @@
 import { Request, Response } from 'express';
-import { ObjectId } from 'mongodb';
 import { sendSuccess, sendError } from '../lib/response.js';
-import { products } from '../db/collections.js';
+import { searchProducts, getProductBySlug } from '../services/productService.js';
 
-/**
- * Stub controller for products. No business logic yet.
- */
 export const productsController = {
-  list: async (_req: Request, res: Response) => {
-    const items = await products().find({}).toArray();
-    return sendSuccess(res, items, 'Products retrieved');
+  /**
+   * Public product search with filtering and pagination.
+   * All filters are allow-listed; pagination is bounded by the service.
+   */
+  list: async (req: Request, res: Response): Promise<Response> => {
+    const filters = req.query as unknown as {
+      page?: number;
+      limit?: number;
+      search?: string;
+      minPrice?: number;
+      maxPrice?: number;
+      minStock?: number;
+      maxStock?: number;
+      unit?: string;
+      isFeatured?: boolean;
+      storeId?: string;
+      categoryId?: string;
+    };
+    const result = await searchProducts(filters);
+    return sendSuccess(res, result, 'Products retrieved');
   },
 
-  getById: async (req: Request, res: Response) => {
-    const { id } = req.params;
-    if (!ObjectId.isValid(id)) {
-      return sendError(res, 'Invalid product ID format', 400);
+  /**
+   * Public product detail by slug. Slugs are unique; IDs are never exposed
+   * in public product URLs.
+   */
+  getBySlug: async (req: Request, res: Response): Promise<Response> => {
+    const { slug } = req.params;
+    if (typeof slug !== 'string' || !slug.trim()) {
+      return sendError(res, 'Product slug is required', 400);
     }
-    const item = await products().findOne({ _id: new ObjectId(id) });
-    if (!item) {
+    const product = await getProductBySlug(slug);
+    if (!product) {
       return sendError(res, 'Product not found', 404);
     }
-    return sendSuccess(res, item, 'Product retrieved');
-  },
-
-  create: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
-  },
-
-  update: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
-  },
-
-  delete: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
+    return sendSuccess(res, product, 'Product retrieved');
   },
 };

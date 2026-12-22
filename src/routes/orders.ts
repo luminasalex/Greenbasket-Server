@@ -1,15 +1,30 @@
 import { Router } from 'express';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
+import { requireCustomer } from '../middleware/customerOnly.js';
 import { ordersController } from '../controllers/orders.js';
-import { orderSchema } from '../validators/schemas.js';
+import { orderParamsSchema } from '../validators/schemas.js';
 
 const router = Router();
 
-router.get('/', asyncHandler(ordersController.list));
-router.get('/:id', asyncHandler(ordersController.getById));
-router.post('/', validate({ body: orderSchema }), asyncHandler(ordersController.create));
-router.put('/:id', validate({ body: orderSchema }), asyncHandler(ordersController.update));
-router.delete('/:id', asyncHandler(ordersController.delete));
+/**
+ * Order routes are customer-only: a customer sees only their own orders.
+ * The user ID always comes from the verified Better Auth session.
+ */
+router.get('/', ...requireCustomer, asyncHandler(ordersController.listOrders));
+
+router.get(
+  '/:id',
+  ...requireCustomer,
+  validate({ params: orderParamsSchema }),
+  asyncHandler(ordersController.getOrder)
+);
+
+router.post(
+  '/:id/cancel',
+  ...requireCustomer,
+  validate({ params: orderParamsSchema }),
+  asyncHandler(ordersController.cancelOrder)
+);
 
 export default router;

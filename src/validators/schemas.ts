@@ -267,6 +267,140 @@ export const paymentSchema = z.object({
 export type PaymentInput = z.infer<typeof paymentSchema>;
 
 // ---------------------------------------------------------------------------
+// Product search (public, paginated)
+// ---------------------------------------------------------------------------
+
+export const productSearchQuerySchema = z.object({
+  page: z.coerce.number().int().positive().optional().default(1),
+  limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+  search: z.string().trim().max(200).optional(),
+  minPrice: z.coerce.number().nonnegative().optional(),
+  maxPrice: z.coerce.number().nonnegative().optional(),
+  minStock: z.coerce.number().int().nonnegative().optional(),
+  maxStock: z.coerce.number().int().nonnegative().optional(),
+  unit: z.enum(['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'] as const).optional(),
+  isFeatured: z.coerce.boolean().optional(),
+  storeId: ObjectIdSchema.optional(),
+  categoryId: ObjectIdSchema.optional(),
+});
+
+export type ProductSearchQuery = z.infer<typeof productSearchQuerySchema>;
+
+// ---------------------------------------------------------------------------
+// Cart (customer-owned; client prices are never trusted)
+// ---------------------------------------------------------------------------
+
+export const addToCartSchema = z.object({
+  productId: ObjectIdSchema,
+  quantity: z
+    .number({ error: 'Quantity is required' })
+    .int('Quantity must be an integer')
+    .min(1, 'Quantity must be at least 1'),
+});
+
+export type AddToCartInput = z.infer<typeof addToCartSchema>;
+
+// `priceAtAdd` and any other extra fields are stripped: price is always read
+// from the database, never accepted from the client.
+export const updateCartItemSchema = z.object({
+  quantity: z
+    .number({ error: 'Quantity is required' })
+    .int('Quantity must be an integer')
+    .min(0, 'Quantity must be non-negative'),
+});
+
+export type UpdateCartItemInput = z.infer<typeof updateCartItemSchema>;
+
+// A cart route item is identified by its product ID (the `:itemId` param).
+export const cartItemParamsSchema = z.object({
+  itemId: ObjectIdSchema,
+});
+
+export type CartItemParams = z.infer<typeof cartItemParamsSchema>;
+
+// ---------------------------------------------------------------------------
+// Checkout (customer-owned)
+// ---------------------------------------------------------------------------
+
+export const checkoutSchema = z.object({
+  paymentProvider: z.enum(['sslcommerz', 'cod'] as const, {
+    error: 'Payment provider must be sslcommerz or cod',
+  }),
+  addressId: ObjectIdSchema,
+});
+
+export type CheckoutInput = z.infer<typeof checkoutSchema>;
+
+// ---------------------------------------------------------------------------
+// Addresses (customer-owned; userId comes from the session, never the client)
+// ---------------------------------------------------------------------------
+
+const addressFields = {
+  label: z.enum(['home', 'work', 'other'] as const, {
+    error: 'Label is required',
+  }),
+  firstName: z.string({ error: 'firstName is required' }).min(1, 'firstName must not be empty'),
+  lastName: z.string({ error: 'lastName is required' }).min(1, 'lastName must not be empty'),
+  street: z.string({ error: 'street is required' }).min(1, 'street must not be empty'),
+  city: z.string({ error: 'city is required' }).min(1, 'city must not be empty'),
+  state: z.string({ error: 'state is required' }).min(1, 'state must not be empty'),
+  zipCode: z.string({ error: 'zipCode is required' }).min(1, 'zipCode must not be empty'),
+  country: z.string({ error: 'country is required' }).min(1, 'country must not be empty'),
+  phone: z.string({ error: 'phone is required' }).min(1, 'phone must not be empty'),
+} as const;
+
+export const addressCreateSchema = z
+  .object({ ...addressFields, isDefault: z.boolean().default(false) })
+  .strict();
+
+export type AddressCreateInput = z.infer<typeof addressCreateSchema>;
+
+export const addressUpdateSchema = z
+  .object({ ...addressFields, isDefault: z.boolean().optional() })
+  .partial()
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one address field must be provided',
+  });
+
+export type AddressUpdateInput = z.infer<typeof addressUpdateSchema>;
+
+export const addressParamsSchema = z.object({
+  id: ObjectIdSchema,
+});
+
+export type AddressParams = z.infer<typeof addressParamsSchema>;
+
+// ---------------------------------------------------------------------------
+// Customer profile (customer-owned; HTTP(S) image URLs only)
+// ---------------------------------------------------------------------------
+
+export const customerProfileUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(100).optional(),
+    phone: z.string().trim().max(40).optional(),
+    image: ImageUrlSchema.optional(),
+  })
+  .strict()
+  .refine((updates) => Object.keys(updates).length > 0, {
+    message: 'At least one profile field must be provided',
+  });
+
+export type CustomerProfileUpdateInput = z.infer<typeof customerProfileUpdateSchema>;
+
+export const orderParamsSchema = z.object({
+  id: ObjectIdSchema,
+});
+
+export type OrderParams = z.infer<typeof orderParamsSchema>;
+
+export const productSlugParamsSchema = z.object({
+  slug: z.string({ error: 'Slug is required' }).min(1, 'Slug must not be empty'),
+});
+
+export type ProductSlugParams = z.infer<typeof productSlugParamsSchema>;
+
+// ---------------------------------------------------------------------------
 // Exported schema registry (all 8 resources)
 // ---------------------------------------------------------------------------
 

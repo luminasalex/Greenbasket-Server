@@ -1,15 +1,43 @@
 import { Router } from 'express';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
+import { requireCustomer } from '../middleware/customerOnly.js';
 import { cartsController } from '../controllers/carts.js';
-import { cartSchema } from '../validators/schemas.js';
+import {
+  addToCartSchema,
+  cartItemParamsSchema,
+  updateCartItemSchema,
+} from '../validators/schemas.js';
 
 const router = Router();
 
-router.get('/', asyncHandler(cartsController.list));
-router.get('/:id', asyncHandler(cartsController.getById));
-router.post('/', validate({ body: cartSchema }), asyncHandler(cartsController.create));
-router.put('/:id', validate({ body: cartSchema }), asyncHandler(cartsController.update));
-router.delete('/:id', asyncHandler(cartsController.delete));
+/**
+ * Cart routes are customer-only. The user ID always comes from the
+ * verified Better Auth session; client-provided user IDs are never trusted.
+ */
+router.get('/', ...requireCustomer, asyncHandler(cartsController.getCart));
+
+router.post(
+  '/',
+  ...requireCustomer,
+  validate({ body: addToCartSchema }),
+  asyncHandler(cartsController.addItem)
+);
+
+router.put(
+  '/:itemId',
+  ...requireCustomer,
+  validate({ params: cartItemParamsSchema, body: updateCartItemSchema }),
+  asyncHandler(cartsController.updateItem)
+);
+
+router.delete(
+  '/:itemId',
+  ...requireCustomer,
+  validate({ params: cartItemParamsSchema }),
+  asyncHandler(cartsController.removeItem)
+);
+
+router.delete('/', ...requireCustomer, asyncHandler(cartsController.clearCart));
 
 export default router;

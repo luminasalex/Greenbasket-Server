@@ -12,6 +12,8 @@ import cartsRoutes from './routes/carts.js';
 import ordersRoutes from './routes/orders.js';
 import paymentsRoutes from './routes/payments.js';
 import addressesRoutes from './routes/addresses.js';
+import checkoutRoutes from './routes/checkout.js';
+import customerRoutes from './routes/customer.js';
 
 export const app = express();
 

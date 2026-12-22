@@ -1,38 +1,72 @@
 import { Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { sendSuccess, sendError } from '../lib/response.js';
-import { carts } from '../db/collections.js';
+import { AuthenticatedRequest } from '../middleware/auth.js';
+import {
+  addItemToCart,
+  clearCart,
+  getUserCart,
+  removeItemFromCart,
+  updateItemQuantity,
+} from '../services/cartService.js';
+
+type AddToCartBody = {
+  productId: ObjectId;
+  quantity: number;
+};
+
+type UpdateCartItemBody = {
+  quantity: number;
+};
 
 /**
- * Stub controller for carts. No business logic yet.
+ * Return the authenticated customer's profile ID.
+ * The ID always comes from the verified session (via `requireCustomer`),
+ * never from the request body or params.
  */
+function customerProfileId(req: Request): ObjectId {
+  return (req as AuthenticatedRequest).profile!._id;
+}
+
 export const cartsController = {
-  list: async (_req: Request, res: Response) => {
-    const items = await carts().find({}).toArray();
-    return sendSuccess(res, items, 'Carts retrieved');
+  /** Get the authenticated customer's cart. */
+  getCart: async (req: Request, res: Response): Promise<Response> => {
+    const cart = await getUserCart(customerProfileId(req));
+    return sendSuccess(res, cart ?? null, 'Cart retrieved');
   },
 
-  getById: async (req: Request, res: Response) => {
-    const { id } = req.params;
-    if (!ObjectId.isValid(id)) {
-      return sendError(res, 'Invalid cart ID format', 400);
-    }
-    const item = await carts().findOne({ _id: new ObjectId(id) });
-    if (!item) {
-      return sendError(res, 'Cart not found', 404);
-    }
-    return sendSuccess(res, item, 'Cart retrieved');
+  /**
+   * Add an item to the cart. The price is always read from the database;
+   * client-supplied `priceAtAdd` (if any) is ignored by the service.
+   */
+  addItem: async (req: Request, res: Response): Promise<Response> => {
+    const userId = customerProfileId(req);
+    const { productId, quantity } = req.body as AddToCartBody;
+    const { cart, item } = await addItemToCart(userId, productId, quantity);
+    return sendSuccess(res, { cart, item }, 'Item added to cart', 201);
   },
 
-  create: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
+  /** Update a cart item's quantity (0 removes the item). */
+  updateItem: async (req: Request, res: Response): Promise<Response> => {
+    const userId = customerProfileId(req);
+    const { itemId } = req.params as { itemId: string };
+    const { quantity } = req.body as UpdateCartItemBody;
+    const { cart, item } = await updateItemQuantity(userId, itemId, quantity);
+    return sendSuccess(res, { cart, item }, 'Cart item updated');
   },
 
-  update: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
+  /** Remove a cart item. */
+  removeItem: async (req: Request, res: Response): Promise<Response> => {
+    const userId = customerProfileId(req);
+    const { itemId } = req.params as { itemId: string };
+    const cart = await removeItemFromCart(userId, itemId);
+    return sendSuccess(res, cart ?? null, 'Cart item removed');
   },
 
-  delete: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
+  /** Clear the customer's entire cart. */
+  clearCart: async (req: Request, res: Response): Promise<Response> => {
+    const userId = customerProfileId(req);
+    const cleared = await clearCart(userId);
+    return sendSuccess(res, { cleared }, 'Cart cleared');
   },
 };

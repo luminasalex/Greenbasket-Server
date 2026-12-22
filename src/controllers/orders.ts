@@ -1,38 +1,38 @@
 import { Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { sendSuccess, sendError } from '../lib/response.js';
-import { orders } from '../db/collections.js';
+import { AuthenticatedRequest } from '../middleware/auth.js';
+import { cancelOrder, getOrderById, getOrdersByUser } from '../services/orderService.js';
 
 /**
- * Stub controller for orders. No business logic yet.
+ * Return the authenticated customer's profile ID.
+ * Always derived from the verified session; never from the client.
  */
+function customerProfileId(req: Request): ObjectId {
+  return (req as AuthenticatedRequest).profile!._id;
+}
+
 export const ordersController = {
-  list: async (_req: Request, res: Response) => {
-    const items = await orders().find({}).toArray();
+  /** Get the authenticated customer's order history. */
+  listOrders: async (req: Request, res: Response): Promise<Response> => {
+    const items = await getOrdersByUser(customerProfileId(req));
     return sendSuccess(res, items, 'Orders retrieved');
   },
 
-  getById: async (req: Request, res: Response) => {
-    const { id } = req.params;
-    if (!ObjectId.isValid(id)) {
-      return sendError(res, 'Invalid order ID format', 400);
-    }
-    const item = await orders().findOne({ _id: new ObjectId(id) });
-    if (!item) {
+  /** Get a single order belonging to the authenticated customer. */
+  getOrder: async (req: Request, res: Response): Promise<Response> => {
+    const { id } = req.params as { id: string };
+    const order = await getOrderById(customerProfileId(req), id);
+    if (!order) {
       return sendError(res, 'Order not found', 404);
     }
-    return sendSuccess(res, item, 'Order retrieved');
+    return sendSuccess(res, order, 'Order retrieved');
   },
 
-  create: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
-  },
-
-  update: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
-  },
-
-  delete: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
+  /** Cancel an eligible order (pending/confirmed, not yet paid). */
+  cancelOrder: async (req: Request, res: Response): Promise<Response> => {
+    const { id } = req.params as { id: string };
+    const result = await cancelOrder(id, customerProfileId(req));
+    return sendSuccess(res, result, 'Order cancelled');
   },
 };

@@ -1,38 +1,65 @@
 import { Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { sendSuccess, sendError } from '../lib/response.js';
-import { addresses } from '../db/collections.js';
+import { AuthenticatedRequest } from '../middleware/auth.js';
+import {
+  createAddress,
+  deleteAddress,
+  getDefaultAddress,
+  getUserAddresses,
+  setDefaultAddress,
+  updateAddress,
+} from '../services/addressService.js';
 
 /**
- * Stub controller for addresses. No business logic yet.
+ * Return the authenticated customer's profile ID.
+ * Always derived from the verified session; never from the client.
  */
+function customerProfileId(req: Request): ObjectId {
+  return (req as AuthenticatedRequest).profile!._id;
+}
+
 export const addressesController = {
-  list: async (_req: Request, res: Response) => {
-    const items = await addresses().find({}).toArray();
+  /** List the authenticated customer's saved addresses. */
+  list: async (req: Request, res: Response): Promise<Response> => {
+    const items = await getUserAddresses(customerProfileId(req));
     return sendSuccess(res, items, 'Addresses retrieved');
   },
 
-  getById: async (req: Request, res: Response) => {
-    const { id } = req.params;
-    if (!ObjectId.isValid(id)) {
-      return sendError(res, 'Invalid address ID format', 400);
-    }
-    const item = await addresses().findOne({ _id: new ObjectId(id) });
-    if (!item) {
-      return sendError(res, 'Address not found', 404);
-    }
-    return sendSuccess(res, item, 'Address retrieved');
+  /** Create a new address for the authenticated customer. */
+  create: async (req: Request, res: Response): Promise<Response> => {
+    const userId = customerProfileId(req);
+    const address = await createAddress(userId, req.body as Record<string, unknown>);
+    return sendSuccess(res, address, 'Address created', 201);
   },
 
-  create: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
+  /** Update one of the customer's own addresses (ownership enforced by the service). */
+  update: async (req: Request, res: Response): Promise<Response> => {
+    const userId = customerProfileId(req);
+    const { id } = req.params as { id: string };
+    const address = await updateAddress(userId, id, req.body as Record<string, unknown>);
+    return sendSuccess(res, address, 'Address updated');
   },
 
-  update: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
+  /** Delete one of the customer's own addresses (ownership enforced by the service). */
+  remove: async (req: Request, res: Response): Promise<Response> => {
+    const userId = customerProfileId(req);
+    const { id } = req.params as { id: string };
+    await deleteAddress(userId, id);
+    return sendSuccess(res, { success: true }, 'Address deleted');
   },
 
-  delete: async (_req: Request, res: Response) => {
-    return sendError(res, 'Not implemented', 501);
+  /** Set one of the customer's saved addresses as the default. */
+  setDefault: async (req: Request, res: Response): Promise<Response> => {
+    const userId = customerProfileId(req);
+    const { id } = req.params as { id: string };
+    const address = await setDefaultAddress(userId, id);
+    return sendSuccess(res, address, 'Default address updated');
+  },
+
+  /** Get the customer's default address. */
+  getDefault: async (req: Request, res: Response): Promise<Response> => {
+    const address = await getDefaultAddress(customerProfileId(req));
+    return sendSuccess(res, address ?? null, 'Default address retrieved');
   },
 };

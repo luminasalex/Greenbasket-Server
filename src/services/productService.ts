@@ -156,6 +156,21 @@ export async function getProductById(id: string | ObjectId): Promise<Product | n
   return product;
 }
 
+/**
+ * Get a single active product by slug (public product detail).
+ * Verifies the owning store is active so inactive stores stay invisible.
+ */
+export async function getProductBySlug(slug: string): Promise<Product | null> {
+  if (typeof slug !== 'string' || !slug.trim()) {
+    return null;
+  }
+  const product = await products().findOne({ slug: slug.trim(), isActive: true });
+  if (!product || !(await stores().findOne({ _id: product.storeId, isActive: true }))) {
+    return null;
+  }
+  return product;
+}
+
 export async function getProductsByStore(
   storeId: ObjectId | string,
   options: { activeOnly?: boolean; requesterProfileId?: ObjectId } = {}

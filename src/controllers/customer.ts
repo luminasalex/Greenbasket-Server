@@ -1,0 +1,32 @@
+import { Request, Response } from 'express';
+import { ObjectId } from 'mongodb';
+import { sendSuccess } from '../lib/response.js';
+import { AuthenticatedRequest } from '../middleware/auth.js';
+import { getCustomerProfile, updateCustomerProfile } from '../services/customerService.js';
+
+/**
+ * Return the authenticated customer's profile ID.
+ * Always derived from the verified session; never from the client.
+ */
+function customerProfileId(req: Request): ObjectId {
+  return (req as AuthenticatedRequest).profile!._id;
+}
+
+export const customerController = {
+  /** Read the authenticated customer's own profile. */
+  getProfile: async (req: Request, res: Response): Promise<Response> => {
+    const profile = await getCustomerProfile(customerProfileId(req));
+    return sendSuccess(res, profile, 'Profile retrieved');
+  },
+
+  /**
+   * Update the authenticated customer's own profile.
+   * Only name, phone, and image (HTTP(S) URL only) may be changed;
+   * role, approval, and ownership fields are protected by the service.
+   */
+  updateProfile: async (req: Request, res: Response): Promise<Response> => {
+    const userId = customerProfileId(req);
+    const profile = await updateCustomerProfile(userId, req.body as Record<string, unknown>);
+    return sendSuccess(res, profile, 'Profile updated');
+  },
+};
