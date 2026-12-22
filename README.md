@@ -45,6 +45,15 @@ environment-configured for a future sandbox integration. Run
 `npm run db:ensure-indexes` against the configured database to apply the
 active-attempt uniqueness index.
 
+### Dashboard APIs
+
+Dashboard endpoints are mounted under `/api/dashboard`. Admin endpoints
+provide platform statistics, user counts, and payment summaries. Store-manager
+endpoints provide statistics, sales, and payment summaries for the manager's
+own active store; the manager must be active and approved. Customer overview
+and order endpoints are scoped to the authenticated customer and support
+paginated recent orders.
+
 ### Scripts
 
 | Script                      | Description                       |

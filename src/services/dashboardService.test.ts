@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Document, ObjectId } from 'mongodb';
 import { Profile, Store } from '../types/database.js';
-import {
-  createDashboardService,
-  DashboardDataStore,
-} from './dashboardService.js';
+import { createDashboardService, DashboardDataStore } from './dashboardService.js';
 import { ServiceError } from './serviceError.js';
 
 function createProfile(overrides: Partial<Profile> = {}): Profile {
@@ -256,10 +253,33 @@ test('role and store ownership checks block unauthorized access', async () => {
     role: 'store_manager',
     isApproved: true,
   });
+  const inactiveManager = createProfile({
+    role: 'store_manager',
+    isActive: false,
+    isApproved: true,
+    storeId: new ObjectId(),
+  });
+  const managerWithInactiveStore = createProfile({
+    role: 'store_manager',
+    isApproved: true,
+    storeId: new ObjectId(),
+  });
+  const inactiveStore = createStoreDoc({
+    _id: managerWithInactiveStore.storeId,
+    ownerId: managerWithInactiveStore._id!,
+    isActive: false,
+  });
 
   const fake = createFakeDataStore({
-    profiles: [customer, unapprovedManager, otherOwnerManager, noStoreManager],
-    stores: [someoneElsesStore],
+    profiles: [
+      customer,
+      unapprovedManager,
+      otherOwnerManager,
+      noStoreManager,
+      inactiveManager,
+      managerWithInactiveStore,
+    ],
+    stores: [someoneElsesStore, inactiveStore],
   });
   const service = createDashboardService({ store: fake.store });
 
@@ -278,6 +298,14 @@ test('role and store ownership checks block unauthorized access', async () => {
   await assert.rejects(
     service.getStoreDashboardStats(noStoreManager._id!),
     (err: unknown) => err instanceof ServiceError && err.statusCode === 404
+  );
+  await assert.rejects(
+    service.getStoreDashboardStats(inactiveManager._id!),
+    (err: unknown) => err instanceof ServiceError && err.statusCode === 403
+  );
+  await assert.rejects(
+    service.getStoreDashboardStats(managerWithInactiveStore._id!),
+    (err: unknown) => err instanceof ServiceError && err.statusCode === 403
   );
 });
 
@@ -304,8 +332,7 @@ test('getPaymentTransactionSummary scopes store_manager payments and leaves admi
 
   assert.equal(fake.capturedPipelines.payments[0]?.[0]?.$match, undefined);
   const managerMatch = fake.capturedPipelines.payments[1]?.[0]?.$match as
-    | { storeId?: ObjectId }
-    | undefined;
+    { storeId?: ObjectId } | undefined;
   assert.ok(managerMatch?.storeId?.equals(storeId));
 });
 

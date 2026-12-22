@@ -1,10 +1,9 @@
-import { loadEnvFile } from 'node:process';
+import process from 'node:process';
 import { connectToDatabase, closeDatabase } from '../src/config/db.js';
-import { getDb } from '../src/db/collections.js';
-import { INDEXES } from '../src/db/collections.js';
+import { getDb, INDEXES } from '../src/db/collections.js';
 
 async function ensureIndexes(): Promise<void> {
-  loadEnvFile();
+  process.loadEnvFile();
 
   const uri = process.env.MONGODB_URI;
   if (!uri || !/^mongodb(?:\+srv)?:\/\//.test(uri)) {
@@ -14,18 +13,21 @@ async function ensureIndexes(): Promise<void> {
   const dbName = process.env.MONGODB_DB_NAME || 'greenbasket';
   await connectToDatabase(uri, dbName);
 
-  const db = getDb();
+  try {
+    const db = getDb();
 
-  for (const [collectionName, specs] of Object.entries(INDEXES)) {
-    const collection = db.collection(collectionName);
-    for (const spec of specs) {
-      const name = await collection.createIndex(spec.keys, spec.options);
-      console.log(`Created index "${name}" on collection "${collectionName}"`);
+    for (const [collectionName, specs] of Object.entries(INDEXES)) {
+      const collection = db.collection(collectionName);
+      for (const spec of specs) {
+        const name = await collection.createIndex(spec.keys, spec.options);
+        console.log(`Created index "${name}" on collection "${collectionName}"`);
+      }
     }
-  }
 
-  console.log('All indexes ensured.');
-  await closeDatabase();
+    console.log('All indexes ensured.');
+  } finally {
+    await closeDatabase();
+  }
 }
 
 ensureIndexes().catch((error) => {

@@ -167,7 +167,10 @@ test('store manager dashboard handlers pass session manager ID and salesDays/low
 
   const statsRes = mockResponse();
   await controller.getManagerStats(
-    makeRequest({ _id: managerId, role: 'store_manager' }, { lowStockThreshold: '5', salesDays: '14' }),
+    makeRequest(
+      { _id: managerId, role: 'store_manager' },
+      { lowStockThreshold: '5', salesDays: '14' }
+    ),
     statsRes as unknown as Response
   );
   assert.equal(statsRes.statusCode, 200);
