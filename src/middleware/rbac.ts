@@ -15,8 +15,12 @@ type Role = 'customer' | 'store_manager' | 'admin';
  * Must be used after `authenticate`.
  *
  * @param roles - Allowed roles (customer, store_manager, admin)
+ * @param deps - Dependency injection (used by tests)
  */
-export function requireRole(...roles: Role[]) {
+export function createRequireRole(
+  roles: Role[],
+  deps: { profileRepository?: ProfileRepository } = {}
+) {
   return asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const authReq = req as AuthenticatedRequest;
 
@@ -25,7 +29,7 @@ export function requireRole(...roles: Role[]) {
       return;
     }
 
-    const profileRepository = new ProfileRepository();
+    const profileRepository = deps.profileRepository ?? new ProfileRepository();
     const profile = await profileRepository.findByBetterAuthId(authReq.user.id);
 
     if (!profile) {
@@ -41,4 +45,8 @@ export function requireRole(...roles: Role[]) {
     authReq.profile = profile;
     next();
   });
+}
+
+export function requireRole(...roles: Role[]) {
+  return createRequireRole(roles);
 }

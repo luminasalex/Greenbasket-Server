@@ -33,9 +33,10 @@ export interface AuthenticatedRequest extends Request {
  * Rejects with HTTP 401 if no valid session exists.
  * Must be used before `requireRole` and `requireManagerApproval`.
  */
-export const authenticate = asyncHandler(
-  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const authInstance = getAuth();
+export function createAuthenticate(deps: { getAuth: typeof getAuth } = { getAuth }) {
+  return asyncHandler(
+    async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+      const authInstance = deps.getAuth();
 
     // Convert Express IncomingHttpHeaders to a plain string record.
     const headers: Record<string, string> = {};
@@ -57,3 +58,11 @@ export const authenticate = asyncHandler(
     next();
   }
 );
+}
+
+/**
+ * Verify the user's session using Better Auth (default export for route wiring).
+ * Attaches `req.user` and `req.session` on success.
+ * Rejects with HTTP 401 if no valid session exists.
+ */
+export const authenticate = createAuthenticate();

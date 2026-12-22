@@ -16,27 +16,41 @@ function customerProfileId(req: Request): ObjectId {
   return profile._id;
 }
 
-export const ordersController = {
-  /** Get the authenticated customer's order history. */
-  listOrders: async (req: Request, res: Response): Promise<Response> => {
-    const items = await getOrdersByUser(customerProfileId(req));
-    return sendSuccess(res, items, 'Orders retrieved');
-  },
+export function createOrdersController(services: {
+  cancelOrder?: typeof cancelOrder;
+  getOrderById?: typeof getOrderById;
+  getOrdersByUser?: typeof getOrdersByUser;
+} = {}) {
+  const {
+    cancelOrder: cancel = cancelOrder,
+    getOrderById: getById = getOrderById,
+    getOrdersByUser: listByUser = getOrdersByUser,
+  } = services;
 
-  /** Get a single order belonging to the authenticated customer. */
-  getOrder: async (req: Request, res: Response): Promise<Response> => {
-    const { id } = req.params as { id: string };
-    const order = await getOrderById(customerProfileId(req), id);
-    if (!order) {
-      return sendError(res, 'Order not found', 404);
-    }
-    return sendSuccess(res, order, 'Order retrieved');
-  },
+  return {
+    /** Get the authenticated customer's order history. */
+    listOrders: async (req: Request, res: Response): Promise<Response> => {
+      const items = await listByUser(customerProfileId(req));
+      return sendSuccess(res, items, 'Orders retrieved');
+    },
 
-  /** Cancel an eligible order (pending/confirmed, not yet paid). */
-  cancelOrder: async (req: Request, res: Response): Promise<Response> => {
-    const { id } = req.params as { id: string };
-    const result = await cancelOrder(id, customerProfileId(req));
-    return sendSuccess(res, result, 'Order cancelled');
-  },
-};
+    /** Get a single order belonging to the authenticated customer. */
+    getOrder: async (req: Request, res: Response): Promise<Response> => {
+      const { id } = req.params as { id: string };
+      const order = await getById(customerProfileId(req), id);
+      if (!order) {
+        return sendError(res, 'Order not found', 404);
+      }
+      return sendSuccess(res, order, 'Order retrieved');
+    },
+
+    /** Cancel an eligible order (pending/confirmed, not yet paid). */
+    cancelOrder: async (req: Request, res: Response): Promise<Response> => {
+      const { id } = req.params as { id: string };
+      const result = await cancel(id, customerProfileId(req));
+      return sendSuccess(res, result, 'Order cancelled');
+    },
+  };
+}
+
+export const ordersController = createOrdersController();

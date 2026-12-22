@@ -2,6 +2,8 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
+import { executeCheckout } from '../services/checkoutService.js';
+import { createCheckoutController } from '../controllers/checkout.js';
 
 interface MockResponse {
   statusCode: number;
@@ -44,18 +46,19 @@ test('checkoutController.placeOrder derives userId from the session and forwards
   ];
   let receivedUserId: unknown = undefined;
   let receivedRequest: unknown = undefined;
-  const executeCheckout = mock.fn(async (userId: ObjectId, request: { paymentProvider: string; addressId: ObjectId }) => {
-    receivedUserId = userId;
-    receivedRequest = request;
-    return { orders: createdOrders };
-  });
+  const checkout = mock.fn(
+    async (_userId: ObjectId, _request: { paymentProvider: string; addressId: ObjectId }) => {
+      receivedUserId = _userId;
+      receivedRequest = _request;
+      return { orders: createdOrders };
+    }
+  ) as unknown as typeof executeCheckout;
 
-  await mock.module('../services/checkoutService.js', { namedExports: { executeCheckout } });
-  const { checkoutController } = await import('../controllers/checkout.js');
+  const { placeOrder } = createCheckoutController({ executeCheckout: checkout });
 
   // A forged userId in the body must be ignored; the session profile ID is used.
   const res = mockResponse();
-  await checkoutController.placeOrder(
+  await placeOrder(
     makeRequest(customerProfileId, {
       userId: '000000000000000000000000',
       paymentProvider: 'cod',
@@ -68,10 +71,13 @@ test('checkoutController.placeOrder derives userId from the session and forwards
   assert.equal((res.body as { success: boolean }).success, true);
   assert.deepEqual((res.body as { data: { orders: unknown[] } }).data.orders, createdOrders);
 
-  assert.equal((receivedUserId as ObjectId).toHexString(), customerProfileId.toHexString());
-  assert.equal((receivedRequest as { paymentProvider: string; addressId: ObjectId }).paymentProvider, 'cod');
+  assert.equal(String(receivedUserId), customerProfileId.toHexString());
   assert.equal(
-    (receivedRequest as { paymentProvider: string; addressId: ObjectId }).addressId.toHexString(),
+    (receivedRequest as { paymentProvider: string; addressId: ObjectId }).paymentProvider,
+    'cod'
+  );
+  assert.equal(
+    String((receivedRequest as { paymentProvider: string; addressId: ObjectId }).addressId),
     addressId.toHexString()
   );
 });

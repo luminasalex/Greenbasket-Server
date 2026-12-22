@@ -16,21 +16,33 @@ function customerProfileId(req: Request): ObjectId {
   return profile._id;
 }
 
-export const customerController = {
-  /** Read the authenticated customer's own profile. */
-  getProfile: async (req: Request, res: Response): Promise<Response> => {
-    const profile = await getCustomerProfile(customerProfileId(req));
-    return sendSuccess(res, profile, 'Profile retrieved');
-  },
+export function createCustomerController(services: {
+  getCustomerProfile?: typeof getCustomerProfile;
+  updateCustomerProfile?: typeof updateCustomerProfile;
+} = {}) {
+  const {
+    getCustomerProfile: getProfile = getCustomerProfile,
+    updateCustomerProfile: updateProfile = updateCustomerProfile,
+  } = services;
 
-  /**
-   * Update the authenticated customer's own profile.
-   * Only name, phone, and image (HTTP(S) URL only) may be changed;
-   * role, approval, and ownership fields are protected by the service.
-   */
-  updateProfile: async (req: Request, res: Response): Promise<Response> => {
-    const userId = customerProfileId(req);
-    const profile = await updateCustomerProfile(userId, req.body as Record<string, unknown>);
-    return sendSuccess(res, profile, 'Profile updated');
-  },
-};
+  return {
+    /** Read the authenticated customer's own profile. */
+    getProfile: async (req: Request, res: Response): Promise<Response> => {
+      const profile = await getProfile(customerProfileId(req));
+      return sendSuccess(res, profile, 'Profile retrieved');
+    },
+
+    /**
+     * Update the authenticated customer's own profile.
+     * Only name, phone, and image (HTTP(S) URL only) may be changed;
+     * role, approval, and ownership fields are protected by the service.
+     */
+    updateProfile: async (req: Request, res: Response): Promise<Response> => {
+      const userId = customerProfileId(req);
+      const profile = await updateProfile(userId, req.body as Record<string, unknown>);
+      return sendSuccess(res, profile, 'Profile updated');
+    },
+  };
+}
+
+export const customerController = createCustomerController();

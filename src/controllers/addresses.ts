@@ -23,47 +23,67 @@ function customerProfileId(req: Request): ObjectId {
   return profile._id;
 }
 
-export const addressesController = {
-  /** List the authenticated customer's saved addresses. */
-  list: async (req: Request, res: Response): Promise<Response> => {
-    const items = await getUserAddresses(customerProfileId(req));
-    return sendSuccess(res, items, 'Addresses retrieved');
-  },
+export function createAddressesController(services: {
+  createAddress?: typeof createAddress;
+  deleteAddress?: typeof deleteAddress;
+  getDefaultAddress?: typeof getDefaultAddress;
+  getUserAddresses?: typeof getUserAddresses;
+  setDefaultAddress?: typeof setDefaultAddress;
+  updateAddress?: typeof updateAddress;
+} = {}) {
+  const {
+    createAddress: create = createAddress,
+    deleteAddress: remove = deleteAddress,
+    getDefaultAddress: getDefault = getDefaultAddress,
+    getUserAddresses: list = getUserAddresses,
+    setDefaultAddress: setDefault = setDefaultAddress,
+    updateAddress: update = updateAddress,
+  } = services;
 
-  /** Create a new address for the authenticated customer. */
-  create: async (req: Request, res: Response): Promise<Response> => {
-    const userId = customerProfileId(req);
-    const address = await createAddress(userId, req.body as Record<string, unknown>);
-    return sendSuccess(res, address, 'Address created', 201);
-  },
+  return {
+    /** List the authenticated customer's saved addresses. */
+    list: async (req: Request, res: Response): Promise<Response> => {
+      const items = await list(customerProfileId(req));
+      return sendSuccess(res, items, 'Addresses retrieved');
+    },
 
-  /** Update one of the customer's own addresses (ownership enforced by the service). */
-  update: async (req: Request, res: Response): Promise<Response> => {
-    const userId = customerProfileId(req);
-    const { id } = req.params as { id: string };
-    const address = await updateAddress(userId, id, req.body as Record<string, unknown>);
-    return sendSuccess(res, address, 'Address updated');
-  },
+    /** Create a new address for the authenticated customer. */
+    create: async (req: Request, res: Response): Promise<Response> => {
+      const userId = customerProfileId(req);
+      const address = await create(userId, req.body as Record<string, unknown>);
+      return sendSuccess(res, address, 'Address created', 201);
+    },
 
-  /** Delete one of the customer's own addresses (ownership enforced by the service). */
-  remove: async (req: Request, res: Response): Promise<Response> => {
-    const userId = customerProfileId(req);
-    const { id } = req.params as { id: string };
-    await deleteAddress(userId, id);
-    return sendSuccess(res, { success: true }, 'Address deleted');
-  },
+    /** Update one of the customer's own addresses (ownership enforced by the service). */
+    update: async (req: Request, res: Response): Promise<Response> => {
+      const userId = customerProfileId(req);
+      const { id } = req.params as { id: string };
+      const address = await update(userId, id, req.body as Record<string, unknown>);
+      return sendSuccess(res, address, 'Address updated');
+    },
 
-  /** Set one of the customer's saved addresses as the default. */
-  setDefault: async (req: Request, res: Response): Promise<Response> => {
-    const userId = customerProfileId(req);
-    const { id } = req.params as { id: string };
-    const address = await setDefaultAddress(userId, id);
-    return sendSuccess(res, address, 'Default address updated');
-  },
+    /** Delete one of the customer's own addresses (ownership enforced by the service). */
+    remove: async (req: Request, res: Response): Promise<Response> => {
+      const userId = customerProfileId(req);
+      const { id } = req.params as { id: string };
+      await remove(userId, id);
+      return sendSuccess(res, { success: true }, 'Address deleted');
+    },
 
-  /** Get the customer's default address. */
-  getDefault: async (req: Request, res: Response): Promise<Response> => {
-    const address = await getDefaultAddress(customerProfileId(req));
-    return sendSuccess(res, address ?? null, 'Default address retrieved');
-  },
-};
+    /** Set one of the customer's saved addresses as the default. */
+    setDefault: async (req: Request, res: Response): Promise<Response> => {
+      const userId = customerProfileId(req);
+      const { id } = req.params as { id: string };
+      const address = await setDefault(userId, id);
+      return sendSuccess(res, address, 'Default address updated');
+    },
+
+    /** Get the customer's default address. */
+    getDefault: async (req: Request, res: Response): Promise<Response> => {
+      const address = await getDefault(customerProfileId(req));
+      return sendSuccess(res, address ?? null, 'Default address retrieved');
+    },
+  };
+}
+
+export const addressesController = createAddressesController();

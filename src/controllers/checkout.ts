@@ -21,22 +21,30 @@ function customerProfileId(req: Request): ObjectId {
   return profile._id;
 }
 
-export const checkoutController = {
-  /**
-   * Place an order from the customer's cart.
-   * - The addressId is validated against the customer's saved addresses in
-   *   `checkoutService.executeCheckout` (customer-owned address ownership).
-   * - Prices and stock are recalculated from the database inside a
-   *   ClientSession transaction; client prices are never trusted.
-   * - Supports COD and SSLCommerz, with multi-store order splitting.
-   */
-  placeOrder: async (req: Request, res: Response): Promise<Response> => {
-    const userId = customerProfileId(req);
-    const { paymentProvider, addressId } = req.body as CheckoutBody;
-    const { orders: createdOrders } = await executeCheckout(userId, {
-      paymentProvider,
-      addressId,
-    });
-    return sendSuccess(res, { orders: createdOrders }, 'Order placed', 201);
-  },
-};
+export function createCheckoutController(services: {
+  executeCheckout?: typeof executeCheckout;
+} = {}) {
+  const { executeCheckout: checkout = executeCheckout } = services;
+
+  return {
+    /**
+     * Place an order from the customer's cart.
+     * - The addressId is validated against the customer's saved addresses in
+     *   `checkoutService.executeCheckout` (customer-owned address ownership).
+     * - Prices and stock are recalculated from the database inside a
+     *   ClientSession transaction; client prices are never trusted.
+     * - Supports COD and SSLCommerz, with multi-store order splitting.
+     */
+    placeOrder: async (req: Request, res: Response): Promise<Response> => {
+      const userId = customerProfileId(req);
+      const { paymentProvider, addressId } = req.body as CheckoutBody;
+      const { orders: createdOrders } = await checkout(userId, {
+        paymentProvider,
+        addressId,
+      });
+      return sendSuccess(res, { orders: createdOrders }, 'Order placed', 201);
+    },
+  };
+}
+
+export const checkoutController = createCheckoutController();

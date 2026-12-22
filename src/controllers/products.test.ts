@@ -2,6 +2,8 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
+import { searchProducts, getProductBySlug } from '../services/productService.js';
+import { createProductsController } from '../controllers/products.js';
 
 interface MockResponse {
   statusCode: number;
@@ -38,20 +40,17 @@ test('productsController.list returns paginated filtered products', async () => 
     totalPages: 3,
   };
   let receivedFilters: unknown = undefined;
-  const searchProducts = mock.fn(async (filters: unknown) => {
+  const search = mock.fn(async (filters: unknown) => {
     receivedFilters = filters;
     return expected;
-  });
+  }) as unknown as typeof searchProducts;
 
-  await mock.module('../services/productService.js', {
-    namedExports: { searchProducts },
-  });
-  const { productsController } = await import('../controllers/products.js');
+  const { list } = createProductsController({ searchProducts: search });
 
   const storeId = new ObjectId();
   const categoryId = new ObjectId();
   const res = mockResponse();
-  await productsController.list(
+  await list(
     makeRequest({
       page: '2',
       limit: '10',
@@ -90,24 +89,21 @@ test('productsController.list returns paginated filtered products', async () => 
   assert.equal(filters.maxPrice, 100);
   assert.equal(filters.unit, 'kg');
   assert.equal(filters.isFeatured, true);
-  assert.equal(filters.storeId.toHexString(), storeId.toHexString());
-  assert.equal(filters.categoryId.toHexString(), categoryId.toHexString());
+  assert.equal(String(filters.storeId), storeId.toHexString());
+  assert.equal(String(filters.categoryId), categoryId.toHexString());
 });
 
 test('productsController.list uses defaults when query params are omitted', async () => {
   let receivedFilters: unknown = undefined;
-  const searchProducts = mock.fn(async (filters: unknown) => {
+  const search = mock.fn(async (filters: unknown) => {
     receivedFilters = filters;
     return { products: [], total: 0, page: 1, totalPages: 0 };
-  });
+  }) as unknown as typeof searchProducts;
 
-  await mock.module('../services/productService.js', {
-    namedExports: { searchProducts },
-  });
-  const { productsController } = await import('../controllers/products.js');
+  const { list } = createProductsController({ searchProducts: search });
 
   const res = mockResponse();
-  await productsController.list(makeRequest({}), res as unknown as Response);
+  await list(makeRequest({}), res as unknown as Response);
 
   const filters = receivedFilters as { page: number; limit: number };
   assert.equal(filters.page, 1);
@@ -117,18 +113,17 @@ test('productsController.list uses defaults when query params are omitted', asyn
 test('productsController.getBySlug returns a product by slug', async () => {
   const product = { _id: new ObjectId(), slug: 'almond-milk', name: 'Almond Milk' };
   let receivedSlug: unknown = undefined;
-  const getProductBySlug = mock.fn(async (slug: string) => {
+  const getBySlug = mock.fn(async (slug: string) => {
     receivedSlug = slug;
     return product;
-  });
+  }) as unknown as typeof getProductBySlug;
 
-  await mock.module('../services/productService.js', {
-    namedExports: { getProductBySlug },
+  const { getBySlug: controllerGetBySlug } = createProductsController({
+    getProductBySlug: getBySlug,
   });
-  const { productsController } = await import('../controllers/products.js');
 
   const res = mockResponse();
-  await productsController.getBySlug(
+  await controllerGetBySlug(
     { params: { slug: 'almond-milk' } } as unknown as Request,
     res as unknown as Response
   );
@@ -139,15 +134,13 @@ test('productsController.getBySlug returns a product by slug', async () => {
 });
 
 test('productsController.getBySlug returns 404 when the product is missing', async () => {
-  const getProductBySlug = mock.fn(async () => null);
-
-  await mock.module('../services/productService.js', {
-    namedExports: { getProductBySlug },
+  const getBySlug = mock.fn(async () => null) as unknown as typeof getProductBySlug;
+  const { getBySlug: controllerGetBySlug } = createProductsController({
+    getProductBySlug: getBySlug,
   });
-  const { productsController } = await import('../controllers/products.js');
 
   const res = mockResponse();
-  await productsController.getBySlug(
+  await controllerGetBySlug(
     { params: { slug: 'missing-slug' } } as unknown as Request,
     res as unknown as Response
   );

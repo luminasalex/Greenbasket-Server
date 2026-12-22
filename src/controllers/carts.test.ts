@@ -2,6 +2,14 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
+import {
+  addItemToCart,
+  clearCart,
+  getUserCart,
+  removeItemFromCart,
+  updateItemQuantity,
+} from '../services/cartService.js';
+import { createCartsController } from '../controllers/carts.js';
 
 interface MockResponse {
   statusCode: number;
@@ -40,16 +48,15 @@ function makeRequest(profileId: ObjectId, body: unknown, params: Record<string, 
 test('cartsController.getCart returns the session customer cart', async () => {
   const cart = { _id: new ObjectId(), userId: customerProfileId, items: [], updatedAt: new Date() };
   let receivedUserId: unknown = undefined;
-  const getUserCart = mock.fn(async (userId: ObjectId) => {
+  const getCart = mock.fn(async (userId: ObjectId) => {
     receivedUserId = userId;
     return cart;
-  });
+  }) as unknown as typeof getUserCart;
 
-  await mock.module('../services/cartService.js', { namedExports: { getUserCart } });
-  const { cartsController } = await import('../controllers/carts.js');
+  const { getCart: getCartCtrl } = createCartsController({ getUserCart: getCart });
 
   const res = mockResponse();
-  await cartsController.getCart(makeRequest(customerProfileId, null), res as unknown as Response);
+  await getCartCtrl(makeRequest(customerProfileId, null), res as unknown as Response);
 
   assert.equal(res.statusCode, 200);
   assert.deepEqual((res.body as { data: unknown }).data, cart);
@@ -64,21 +71,18 @@ test('cartsController.addItem derives userId from the session, never the body', 
   let receivedUserId: unknown = undefined;
   let receivedProductId: unknown = undefined;
   let receivedQuantity: unknown = undefined;
-  const addItemToCart = mock.fn(
-    async (userId: ObjectId, productIdArg: ObjectId, quantity: number) => {
-      receivedUserId = userId;
-      receivedProductId = productIdArg;
-      receivedQuantity = quantity;
-      return added;
-    }
-  );
+  const add = mock.fn(async (userId: ObjectId, productIdArg: ObjectId, quantity: number) => {
+    receivedUserId = userId;
+    receivedProductId = productIdArg;
+    receivedQuantity = quantity;
+    return added;
+  }) as unknown as typeof addItemToCart;
 
-  await mock.module('../services/cartService.js', { namedExports: { addItemToCart } });
-  const { cartsController } = await import('../controllers/carts.js');
+  const { addItem: addItemCtrl } = createCartsController({ addItemToCart: add });
 
   // The body contains a forged userId and price; both must be ignored.
   const res = mockResponse();
-  await cartsController.addItem(
+  await addItemCtrl(
     makeRequest(customerProfileId, {
       userId: '000000000000000000000000',
       productId: productId.toHexString(),
@@ -90,8 +94,8 @@ test('cartsController.addItem derives userId from the session, never the body', 
 
   assert.equal(res.statusCode, 201);
   assert.equal((res.body as { success: boolean }).success, true);
-  assert.equal((receivedUserId as ObjectId).toHexString(), customerProfileId.toHexString());
-  assert.equal((receivedProductId as ObjectId).toHexString(), productId.toHexString());
+  assert.equal(String(receivedUserId), customerProfileId.toHexString());
+  assert.equal(String(receivedProductId), productId.toHexString());
   assert.equal(receivedQuantity, 2);
 });
 
@@ -103,27 +107,24 @@ test('cartsController.updateItem updates quantity by session customer and produc
   let receivedUserId: unknown = undefined;
   let receivedProductId: unknown = undefined;
   let receivedQuantity: unknown = undefined;
-  const updateItemQuantity = mock.fn(
-    async (userId: ObjectId, productIdArg: ObjectId, quantity: number) => {
-      receivedUserId = userId;
-      receivedProductId = productIdArg;
-      receivedQuantity = quantity;
-      return updated;
-    }
-  );
+  const update = mock.fn(async (userId: ObjectId, productIdArg: ObjectId, quantity: number) => {
+    receivedUserId = userId;
+    receivedProductId = productIdArg;
+    receivedQuantity = quantity;
+    return updated;
+  }) as unknown as typeof updateItemQuantity;
 
-  await mock.module('../services/cartService.js', { namedExports: { updateItemQuantity } });
-  const { cartsController } = await import('../controllers/carts.js');
+  const { updateItem: updateItemCtrl } = createCartsController({ updateItemQuantity: update });
 
   const res = mockResponse();
-  await cartsController.updateItem(
+  await updateItemCtrl(
     makeRequest(customerProfileId, { quantity: 5 }, { itemId: productId.toHexString() }),
     res as unknown as Response
   );
 
   assert.equal(res.statusCode, 200);
-  assert.equal((receivedUserId as ObjectId).toHexString(), customerProfileId.toHexString());
-  assert.equal((receivedProductId as ObjectId).toHexString(), productId.toHexString());
+  assert.equal(String(receivedUserId), customerProfileId.toHexString());
+  assert.equal(String(receivedProductId), productId.toHexString());
   assert.equal(receivedQuantity, 5);
 });
 
@@ -131,40 +132,38 @@ test('cartsController.removeItem removes an item by productId param', async () =
   const cart = { _id: new ObjectId(), userId: customerProfileId, items: [], updatedAt: new Date() };
   let receivedUserId: unknown = undefined;
   let receivedProductId: unknown = undefined;
-  const removeItemFromCart = mock.fn(async (userId: ObjectId, productIdArg: ObjectId) => {
+  const remove = mock.fn(async (userId: ObjectId, productIdArg: ObjectId) => {
     receivedUserId = userId;
     receivedProductId = productIdArg;
     return cart;
-  });
+  }) as unknown as typeof removeItemFromCart;
 
-  await mock.module('../services/cartService.js', { namedExports: { removeItemFromCart } });
-  const { cartsController } = await import('../controllers/carts.js');
+  const { removeItem: removeItemCtrl } = createCartsController({ removeItemFromCart: remove });
 
   const res = mockResponse();
-  await cartsController.removeItem(
+  await removeItemCtrl(
     makeRequest(customerProfileId, null, { itemId: productId.toHexString() }),
     res as unknown as Response
   );
 
   assert.equal(res.statusCode, 200);
-  assert.equal((receivedUserId as ObjectId).toHexString(), customerProfileId.toHexString());
-  assert.equal((receivedProductId as ObjectId).toHexString(), productId.toHexString());
+  assert.equal(String(receivedUserId), customerProfileId.toHexString());
+  assert.equal(String(receivedProductId), productId.toHexString());
 });
 
 test('cartsController.clearCart clears the session customer cart', async () => {
   let receivedUserId: unknown = undefined;
-  const clearCart = mock.fn(async (userId: ObjectId) => {
+  const clear = mock.fn(async (userId: ObjectId) => {
     receivedUserId = userId;
     return true;
-  });
+  }) as unknown as typeof clearCart;
 
-  await mock.module('../services/cartService.js', { namedExports: { clearCart } });
-  const { cartsController } = await import('../controllers/carts.js');
+  const { clearCart: clearCartCtrl } = createCartsController({ clearCart: clear });
 
   const res = mockResponse();
-  await cartsController.clearCart(makeRequest(customerProfileId, null), res as unknown as Response);
+  await clearCartCtrl(makeRequest(customerProfileId, null), res as unknown as Response);
 
   assert.equal(res.statusCode, 200);
   assert.deepEqual((res.body as { data: { cleared: boolean } }).data, { cleared: true });
-  assert.equal((receivedUserId as ObjectId).toHexString(), customerProfileId.toHexString());
+  assert.equal(String(receivedUserId), customerProfileId.toHexString());
 });
