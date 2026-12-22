@@ -1,8 +1,11 @@
+import { loadEnvFile } from 'node:process';
 import { connectToDatabase, closeDatabase } from '../src/config/db.js';
 import { getDb } from '../src/db/collections.js';
 import { INDEXES } from '../src/db/collections.js';
 
 async function ensureIndexes(): Promise<void> {
+  loadEnvFile();
+
   const uri = process.env.MONGODB_URI;
   if (!uri || !/^mongodb(?:\+srv)?:\/\//.test(uri)) {
     throw new Error('MONGODB_URI must be set and start with mongodb:// or mongodb+srv://');
