@@ -278,6 +278,7 @@ export type OrderInput = z.infer<typeof orderSchema>;
 export const paymentSchema = z.object({
   orderId: ObjectIdSchema,
   userId: ObjectIdSchema,
+  storeId: ObjectIdSchema,
   amount: MoneySchema,
   currency: z.string({ error: 'Currency is required' }).min(1, 'Currency must not be empty'),
   status: z.enum(['pending', 'paid', 'failed', 'refunded'] as const, {

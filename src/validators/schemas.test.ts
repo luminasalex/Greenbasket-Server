@@ -149,6 +149,7 @@ test('paymentSchema rejects NaN and Infinity amount/storeAmount', () => {
   const base = {
     orderId: '000000000000000000000000',
     userId: '000000000000000000000000',
+    storeId: '000000000000000000000000',
     amount: 10,
     currency: 'USD',
     status: 'pending' as const,

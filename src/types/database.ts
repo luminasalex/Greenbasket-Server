@@ -147,6 +147,7 @@ export interface Payment {
   _id?: ObjectId;
   orderId: ObjectId; // -> orders._id (NOT unique — allows multiple attempts)
   userId: ObjectId; // -> profiles._id
+  storeId: ObjectId; // -> stores._id (same store as the linked order)
   amount: number;
   currency: string;
   status: PaymentStatus;

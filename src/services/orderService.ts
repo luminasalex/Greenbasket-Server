@@ -55,6 +55,7 @@ export function validateCodStoreEligibility(
 export function createPendingCodPayment(
   orderId: ObjectId,
   userId: ObjectId,
+  storeId: ObjectId,
   amount: number,
   now: Date = new Date()
 ): Omit<Payment, '_id'> {
@@ -64,6 +65,7 @@ export function createPendingCodPayment(
   return {
     orderId,
     userId,
+    storeId,
     amount,
     currency: 'USD',
     status: 'pending',
@@ -331,10 +333,11 @@ export async function placeOrderTransaction(
 
       const payment: Omit<Payment, '_id'> =
         paymentProvider === 'cod'
-          ? createPendingCodPayment(orderId, userId, priceCalc.total, now)
+          ? createPendingCodPayment(orderId, userId, group.storeId, priceCalc.total, now)
           : {
               orderId,
               userId,
+              storeId: group.storeId,
               amount: priceCalc.total,
               currency: 'USD',
               status: 'pending',

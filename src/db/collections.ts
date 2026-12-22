@@ -71,6 +71,14 @@ export const INDEXES: Record<keyof typeof COLLECTIONS, IndexSpec[]> = {
         partialFilterExpression: { provider: 'cod' },
       },
     },
+    // At most one active SSLCommerz attempt per order; failed history is retained.
+    {
+      keys: { orderId: 1, provider: 1, status: 1 },
+      options: {
+        unique: true,
+        partialFilterExpression: { provider: 'sslcommerz', status: 'pending' },
+      },
+    },
     // orderId remains non-unique for SSLCommerz/payment retries.
     { keys: { orderId: 1 } },
     { keys: { status: 1 } },

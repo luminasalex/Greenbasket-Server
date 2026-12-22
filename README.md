@@ -34,15 +34,26 @@ cp .env.example .env
 
 If the configured port is already in use, set `PORT` in `.env` to another available port and update `BETTER_AUTH_URL` to match.
 
+### Payment retries
+
+An authenticated customer can request a new pending SSLCommerz attempt with
+`POST /api/payments/orders/:id/retry`. The server derives the customer, order
+amount, and store from trusted records; only one pending attempt per order is
+allowed, and failed attempts remain in payment history. This endpoint does not
+contact SSLCommerz or initiate a payment. Gateway credentials remain
+environment-configured for a future sandbox integration. Run
+`npm run db:ensure-indexes` against the configured database to apply the
+active-attempt uniqueness index.
+
 ### Scripts
 
-| Script | Description |
-|--------|-------------|
-| `npm run dev` | Start development server with tsx |
-| `npm run build` | Compile TypeScript to dist/ |
-| `npm start` | Start production server |
-| `npm run lint` | Run ESLint |
-| `npm run type-check` | Run TypeScript type checking |
+| Script                      | Description                       |
+| --------------------------- | --------------------------------- |
+| `npm run dev`               | Start development server with tsx |
+| `npm run build`             | Compile TypeScript to dist/       |
+| `npm start`                 | Start production server           |
+| `npm run lint`              | Run ESLint                        |
+| `npm run type-check`        | Run TypeScript type checking      |
 | `npm run db:ensure-indexes` | Create MongoDB collection indexes |
 
 ### Project Structure

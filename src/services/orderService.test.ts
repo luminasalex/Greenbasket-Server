@@ -41,12 +41,14 @@ function createProduct(
 test('COD creates one pending unpaid payment record for the order', () => {
   const orderId = new ObjectId();
   const userId = new ObjectId();
+  const storeId = new ObjectId();
   const now = new Date('2026-12-22T00:00:00.000Z');
-  const payment = createPendingCodPayment(orderId, userId, 25.5, now);
+  const payment = createPendingCodPayment(orderId, userId, storeId, 25.5, now);
 
   assert.deepEqual(payment, {
     orderId,
     userId,
+    storeId,
     amount: 25.5,
     currency: 'USD',
     status: 'pending',
@@ -55,7 +57,7 @@ test('COD creates one pending unpaid payment record for the order', () => {
     updatedAt: now,
   });
   assert.throws(
-    () => createPendingCodPayment(orderId, userId, 1.005),
+    () => createPendingCodPayment(orderId, userId, storeId, 1.005),
     (error: unknown) => error instanceof ServiceError && error.statusCode === 400
   );
 });
@@ -100,6 +102,19 @@ test('COD cancellation remains unpaid and duplicate COD payments are constrained
   );
   assert.ok(codIndex);
   assert.deepEqual(codIndex.keys, { orderId: 1, provider: 1 });
+
+  const activeSslIndex = INDEXES.payments.find(
+    (index) =>
+      index.options?.unique === true &&
+      index.options.partialFilterExpression?.provider === 'sslcommerz' &&
+      index.options.partialFilterExpression?.status === 'pending'
+  );
+  assert.ok(activeSslIndex);
+  assert.deepEqual(activeSslIndex.keys, { orderId: 1, provider: 1, status: 1 });
+  assert.deepEqual(activeSslIndex.options?.partialFilterExpression, {
+    provider: 'sslcommerz',
+    status: 'pending',
+  });
 });
 
 test('normalizes duplicate product lines and discards client price fields', () => {
