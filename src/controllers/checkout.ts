@@ -14,7 +14,11 @@ type CheckoutBody = {
  * Always derived from the verified session; never from the client.
  */
 function customerProfileId(req: Request): ObjectId {
-  return (req as AuthenticatedRequest).profile!._id;
+  const profile = (req as AuthenticatedRequest).profile;
+  if (!profile || !profile._id) {
+    throw new Error('Authenticated customer profile is missing');
+  }
+  return profile._id;
 }
 
 export const checkoutController = {

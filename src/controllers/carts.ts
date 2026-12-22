@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
-import { sendSuccess, sendError } from '../lib/response.js';
+import { sendSuccess } from '../lib/response.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import {
   addItemToCart,
@@ -25,7 +25,11 @@ type UpdateCartItemBody = {
  * never from the request body or params.
  */
 function customerProfileId(req: Request): ObjectId {
-  return (req as AuthenticatedRequest).profile!._id;
+  const profile = (req as AuthenticatedRequest).profile;
+  if (!profile || !profile._id) {
+    throw new Error('Authenticated customer profile is missing');
+  }
+  return profile._id;
 }
 
 export const cartsController = {

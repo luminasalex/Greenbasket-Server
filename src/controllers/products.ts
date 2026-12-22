@@ -1,26 +1,17 @@
 import { Request, Response } from 'express';
 import { sendSuccess, sendError } from '../lib/response.js';
 import { searchProducts, getProductBySlug } from '../services/productService.js';
+import { productSearchQuerySchema } from '../validators/schemas.js';
 
 export const productsController = {
   /**
    * Public product search with filtering and pagination.
    * All filters are allow-listed; pagination is bounded by the service.
+   * Query values arrive as strings from the client; the Zod schema coerces
+   * them before they reach the service.
    */
   list: async (req: Request, res: Response): Promise<Response> => {
-    const filters = req.query as unknown as {
-      page?: number;
-      limit?: number;
-      search?: string;
-      minPrice?: number;
-      maxPrice?: number;
-      minStock?: number;
-      maxStock?: number;
-      unit?: string;
-      isFeatured?: boolean;
-      storeId?: string;
-      categoryId?: string;
-    };
+    const filters = productSearchQuerySchema.parse(req.query);
     const result = await searchProducts(filters);
     return sendSuccess(res, result, 'Products retrieved');
   },

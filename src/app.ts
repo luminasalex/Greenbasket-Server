@@ -64,6 +64,8 @@ app.use('/api/carts', cartsRoutes);
 app.use('/api/orders', ordersRoutes);
 app.use('/api/payments', paymentsRoutes);
 app.use('/api/addresses', addressesRoutes);
+app.use('/api/checkout', checkoutRoutes);
+app.use('/api/customer', customerRoutes);
 
 // Centralized error handler
 app.use(errorHandler);
