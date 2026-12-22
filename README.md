@@ -32,6 +32,8 @@ Copy `.env.example` to `.env` and fill in your values:
 cp .env.example .env
 ```
 
+If the configured port is already in use, set `PORT` in `.env` to another available port and update `BETTER_AUTH_URL` to match.
+
 ### Scripts
 
 | Script | Description |

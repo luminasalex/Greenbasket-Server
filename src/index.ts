@@ -31,6 +31,19 @@ async function start() {
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
 
+    server.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EADDRINUSE') {
+        console.error(
+          `Port ${PORT} is already in use. Stop the process using it or set PORT in .env to another available port.`,
+        );
+        process.exit(1);
+      } else {
+        console.error('HTTP server error:', error);
+      }
+
+      void closeDatabase().then(() => process.exit(1));
+    });
+
     server.listen(PORT, () => {
       console.log(`GreenBasket server running on http://localhost:${PORT}`);
     });
