@@ -518,7 +518,7 @@ export async function getOrderById(
 
 export async function getOrdersByUser(userId: ObjectId): Promise<Order[]> {
   await getCustomerProfile(userId);
-  return orders().find({ userId }).sort({ createdAt: -1 }).toArray();
+  return orders().find({ userId }).sort({ createdAt: -1, _id: -1 }).toArray();
 }
 
 /**

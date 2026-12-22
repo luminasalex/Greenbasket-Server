@@ -445,6 +445,24 @@ export const productSlugParamsSchema = z.object({
 export type ProductSlugParams = z.infer<typeof productSlugParamsSchema>;
 
 // ---------------------------------------------------------------------------
+// Dashboard query validation
+// ---------------------------------------------------------------------------
+
+export const storeDashboardQuerySchema = z.object({
+  lowStockThreshold: z.coerce.number().int().min(0).max(100_000).optional(),
+  salesDays: z.coerce.number().int().min(1).max(365).optional(),
+});
+
+export type StoreDashboardQuery = z.infer<typeof storeDashboardQuerySchema>;
+
+export const customerDashboardOrdersQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).optional().default(1),
+  limit: z.coerce.number().int().min(1).max(50).optional().default(10),
+});
+
+export type CustomerDashboardOrdersQuery = z.infer<typeof customerDashboardOrdersQuerySchema>;
+
+// ---------------------------------------------------------------------------
 // Exported schema registry (all 8 resources)
 // ---------------------------------------------------------------------------
 

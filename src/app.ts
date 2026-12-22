@@ -14,6 +14,7 @@ import paymentsRoutes from './routes/payments.js';
 import addressesRoutes from './routes/addresses.js';
 import checkoutRoutes from './routes/checkout.js';
 import customerRoutes from './routes/customer.js';
+import dashboardRoutes from './routes/dashboard.js';
 
 export const app = express();
 
@@ -66,6 +67,7 @@ app.use('/api/payments', paymentsRoutes);
 app.use('/api/addresses', addressesRoutes);
 app.use('/api/checkout', checkoutRoutes);
 app.use('/api/customer', customerRoutes);
+app.use('/api/dashboard', dashboardRoutes);
 
 // Centralized error handler
 app.use(errorHandler);
