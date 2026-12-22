@@ -1,6 +1,7 @@
 import express from 'express';
 import { createServer } from 'http';
 import { connectToDatabase, closeDatabase, verifyConnection, getDatabase } from './config/db.js';
+import { validateProductionEnvironment } from './config/productionEnvironment.js';
 import { app } from './app.js';
 import { createAuth, setAuthInstance, toNodeHandler } from './auth/better-auth.js';
 
@@ -8,6 +9,8 @@ const PORT = Number(process.env.PORT) || 4000;
 
 async function start() {
   try {
+    validateProductionEnvironment();
+
     const mongoUri = process.env.MONGODB_URI;
     if (!mongoUri || !/^mongodb(?:\+srv)?:\/\//.test(mongoUri)) {
       throw new Error('MONGODB_URI must be set and start with mongodb:// or mongodb+srv://');
@@ -34,7 +37,7 @@ async function start() {
     server.on('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'EADDRINUSE') {
         console.error(
-          `Port ${PORT} is already in use. Stop the process using it or set PORT in .env to another available port.`,
+          `Port ${PORT} is already in use. Stop the process using it or set PORT in .env to another available port.`
         );
         process.exit(1);
       } else {

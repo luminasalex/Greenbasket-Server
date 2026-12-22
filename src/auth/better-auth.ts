@@ -59,11 +59,6 @@ export function createAuth(db: Db, client?: MongoClient) {
       requireEmailVerification: false,
       minPasswordLength: 8,
       maxPasswordLength: 128,
-      sendResetPassword: async ({ user, url }) => {
-        // Email sending is intentionally not implemented yet.
-        // Configure a transport (e.g. Nodemailer) before enabling in production.
-        console.log(`Password reset URL for ${user.email}: ${url}`);
-      },
     },
     socialProviders: {
       google: {
