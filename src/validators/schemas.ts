@@ -34,6 +34,7 @@ export const ImageUrlSchema = z
 export const NonNegativeNumberSchema = z
   .number({ error: 'Value must be a number' })
   .min(0, 'Value must be non-negative')
+  .finite('Value must be a finite number')
   .refine((value) => Number.isFinite(value), {
     message: 'Value must be a valid number',
   });
@@ -45,9 +46,21 @@ export const NonNegativeIntSchema = z
   .number({ error: 'Value must be an integer' })
   .int('Value must be an integer')
   .min(0, 'Value must be non-negative')
+  .max(Number.MAX_SAFE_INTEGER, 'Value exceeds the supported integer range')
   .refine((value) => Number.isFinite(value), {
     message: 'Value must be a valid number',
   });
+
+export function isValidMoney(value: number): boolean {
+  if (!Number.isFinite(value) || value < 0) return false;
+  const cents = value * 100;
+  const roundedCents = Math.round(cents);
+  return Number.isSafeInteger(roundedCents) && Math.abs(cents - roundedCents) < 1e-8;
+}
+
+export const MoneySchema = z
+  .number({ error: 'Value must be a number' })
+  .refine(isValidMoney, 'Value must be non-negative and have at most two decimal places');
 
 // ---------------------------------------------------------------------------
 // Profile
@@ -111,13 +124,14 @@ export const productSchema = z
     name: z.string({ error: 'Name is required' }).min(1, 'Name must not be empty'),
     slug: z.string({ error: 'Slug is required' }).min(1, 'Slug must not be empty'),
     description: z.string().optional(),
-    price: z.number({ error: 'Price is required' }).min(0, 'Price must be non-negative'),
-    comparePrice: z.number().min(0, 'comparePrice must be non-negative').optional(),
-    discountPrice: z.number().min(0, 'discountPrice must be non-negative').optional(),
+    price: MoneySchema,
+    comparePrice: MoneySchema.optional(),
+    discountPrice: MoneySchema.optional(),
     stock: z
       .number({ error: 'Stock is required' })
       .int('Stock must be an integer')
-      .min(0, 'Stock must be non-negative'),
+      .min(0, 'Stock must be non-negative')
+      .max(Number.MAX_SAFE_INTEGER, 'Stock exceeds the supported integer range'),
     sku: z.string().optional(),
     unit: z.enum(['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'] as const, {
       error: 'Unit is required',
@@ -127,7 +141,11 @@ export const productSchema = z
     images: z.array(ImageUrlSchema).default([]),
     isActive: z.boolean({ error: 'isActive is required' }),
     isFeatured: z.boolean({ error: 'isFeatured is required' }),
-    weight: z.number().min(0, 'Weight must be non-negative').optional(),
+    weight: z
+      .number()
+      .min(0, 'Weight must be non-negative')
+      .finite('Weight must be a finite number')
+      .optional(),
   })
   .superRefine((product, context) => {
     if (product.discountPrice !== undefined && product.discountPrice > product.price) {
@@ -135,6 +153,13 @@ export const productSchema = z
         code: 'custom',
         path: ['discountPrice'],
         message: 'discountPrice must not exceed price',
+      });
+    }
+    if (product.comparePrice !== undefined && product.comparePrice < product.price) {
+      context.addIssue({
+        code: 'custom',
+        path: ['comparePrice'],
+        message: 'comparePrice must not be less than price',
       });
     }
   });
@@ -150,10 +175,9 @@ export const cartItemSchema = z.object({
   quantity: z
     .number({ error: 'Quantity is required' })
     .int('Quantity must be an integer')
-    .min(1, 'Quantity must be at least 1'),
-  priceAtAdd: z
-    .number({ error: 'priceAtAdd is required' })
-    .min(0, 'priceAtAdd must be non-negative'),
+    .min(1, 'Quantity must be at least 1')
+    .max(Number.MAX_SAFE_INTEGER, 'Quantity exceeds the supported integer range'),
+  priceAtAdd: MoneySchema,
 });
 
 export type CartItemInput = z.infer<typeof cartItemSchema>;
@@ -169,21 +193,28 @@ export type CartInput = z.infer<typeof cartSchema>;
 // Address
 // ---------------------------------------------------------------------------
 
-export const addressSchema = z.object({
-  userId: ObjectIdSchema,
-  label: z.enum(['home', 'work', 'other'] as const, {
-    error: 'Label is required',
-  }),
-  firstName: z.string({ error: 'firstName is required' }).min(1, 'firstName must not be empty'),
-  lastName: z.string({ error: 'lastName is required' }).min(1, 'lastName must not be empty'),
-  street: z.string({ error: 'street is required' }).min(1, 'street must not be empty'),
-  city: z.string({ error: 'city is required' }).min(1, 'city must not be empty'),
-  state: z.string({ error: 'state is required' }).min(1, 'state must not be empty'),
-  zipCode: z.string({ error: 'zipCode is required' }).min(1, 'zipCode must not be empty'),
-  country: z.string({ error: 'country is required' }).min(1, 'country must not be empty'),
-  phone: z.string({ error: 'phone is required' }).min(1, 'phone must not be empty'),
-  isDefault: z.boolean({ error: 'isDefault is required' }),
-});
+export const addressSchema = z
+  .object({
+    label: z.enum(['home', 'work', 'other'] as const, {
+      error: 'Label is required',
+    }),
+    firstName: z
+      .string({ error: 'firstName is required' })
+      .trim()
+      .min(1, 'firstName must not be empty'),
+    lastName: z
+      .string({ error: 'lastName is required' })
+      .trim()
+      .min(1, 'lastName must not be empty'),
+    street: z.string({ error: 'street is required' }).trim().min(1, 'street must not be empty'),
+    city: z.string({ error: 'city is required' }).trim().min(1, 'city must not be empty'),
+    state: z.string({ error: 'state is required' }).trim().min(1, 'state must not be empty'),
+    zipCode: z.string({ error: 'zipCode is required' }).trim().min(1, 'zipCode must not be empty'),
+    country: z.string({ error: 'country is required' }).trim().min(1, 'country must not be empty'),
+    phone: z.string({ error: 'phone is required' }).trim().min(1, 'phone must not be empty'),
+    isDefault: z.boolean().default(false),
+  })
+  .strict();
 
 export type AddressInput = z.infer<typeof addressSchema>;
 
@@ -198,9 +229,10 @@ export const orderItemSchema = z.object({
   quantity: z
     .number({ error: 'Quantity is required' })
     .int('Quantity must be an integer')
-    .min(1, 'Quantity must be at least 1'),
-  price: z.number({ error: 'Price is required' }).min(0, 'Price must be non-negative'),
-  total: z.number({ error: 'Total is required' }).min(0, 'Total must be non-negative'),
+    .min(1, 'Quantity must be at least 1')
+    .max(Number.MAX_SAFE_INTEGER, 'Quantity exceeds the supported integer range'),
+  price: MoneySchema,
+  total: MoneySchema,
 });
 
 export type OrderItemInput = z.infer<typeof orderItemSchema>;
@@ -209,13 +241,11 @@ export const orderSchema = z.object({
   userId: ObjectIdSchema,
   storeId: ObjectIdSchema,
   items: z.array(orderItemSchema).min(1, 'At least one item is required'),
-  subtotal: z.number({ error: 'Subtotal is required' }).min(0, 'Subtotal must be non-negative'),
-  tax: z.number({ error: 'Tax is required' }).min(0, 'Tax must be non-negative'),
-  shippingFee: z
-    .number({ error: 'Shipping fee is required' })
-    .min(0, 'Shipping fee must be non-negative'),
-  discount: z.number({ error: 'Discount is required' }).min(0, 'Discount must be non-negative'),
-  total: z.number({ error: 'Total is required' }).min(0, 'Total must be non-negative'),
+  subtotal: MoneySchema,
+  tax: MoneySchema,
+  shippingFee: MoneySchema,
+  discount: MoneySchema,
+  total: MoneySchema,
   status: z.enum(
     [
       'pending',
@@ -248,7 +278,7 @@ export type OrderInput = z.infer<typeof orderSchema>;
 export const paymentSchema = z.object({
   orderId: ObjectIdSchema,
   userId: ObjectIdSchema,
-  amount: z.number({ error: 'Amount is required' }).min(0, 'Amount must be non-negative'),
+  amount: MoneySchema,
   currency: z.string({ error: 'Currency is required' }).min(1, 'Currency must not be empty'),
   status: z.enum(['pending', 'paid', 'failed', 'refunded'] as const, {
     error: 'Status is required',
@@ -260,7 +290,7 @@ export const paymentSchema = z.object({
   valId: z.string().optional(),
   cardType: z.string().optional(),
   cardBrand: z.string().optional(),
-  storeAmount: z.number().min(0, 'storeAmount must be non-negative').optional(),
+  storeAmount: MoneySchema.optional(),
   gatewayResponse: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -274,8 +304,16 @@ export const productSearchQuerySchema = z.object({
   page: z.coerce.number().int().positive().optional().default(1),
   limit: z.coerce.number().int().min(1).max(100).optional().default(20),
   search: z.string().trim().max(200).optional(),
-  minPrice: z.coerce.number().nonnegative().optional(),
-  maxPrice: z.coerce.number().nonnegative().optional(),
+  minPrice: z.coerce
+    .number()
+    .nonnegative()
+    .refine(isValidMoney, 'Minimum price must have at most two decimal places')
+    .optional(),
+  maxPrice: z.coerce
+    .number()
+    .nonnegative()
+    .refine(isValidMoney, 'Maximum price must have at most two decimal places')
+    .optional(),
   minStock: z.coerce.number().int().nonnegative().optional(),
   maxStock: z.coerce.number().int().nonnegative().optional(),
   unit: z.enum(['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'] as const).optional(),
@@ -295,7 +333,8 @@ export const addToCartSchema = z.object({
   quantity: z
     .number({ error: 'Quantity is required' })
     .int('Quantity must be an integer')
-    .min(1, 'Quantity must be at least 1'),
+    .min(1, 'Quantity must be at least 1')
+    .max(Number.MAX_SAFE_INTEGER, 'Quantity exceeds the supported integer range'),
 });
 
 export type AddToCartInput = z.infer<typeof addToCartSchema>;
@@ -306,7 +345,8 @@ export const updateCartItemSchema = z.object({
   quantity: z
     .number({ error: 'Quantity is required' })
     .int('Quantity must be an integer')
-    .min(0, 'Quantity must be non-negative'),
+    .min(0, 'Quantity must be non-negative')
+    .max(Number.MAX_SAFE_INTEGER, 'Quantity exceeds the supported integer range'),
 });
 
 export type UpdateCartItemInput = z.infer<typeof updateCartItemSchema>;
@@ -339,14 +379,17 @@ const addressFields = {
   label: z.enum(['home', 'work', 'other'] as const, {
     error: 'Label is required',
   }),
-  firstName: z.string({ error: 'firstName is required' }).min(1, 'firstName must not be empty'),
-  lastName: z.string({ error: 'lastName is required' }).min(1, 'lastName must not be empty'),
-  street: z.string({ error: 'street is required' }).min(1, 'street must not be empty'),
-  city: z.string({ error: 'city is required' }).min(1, 'city must not be empty'),
-  state: z.string({ error: 'state is required' }).min(1, 'state must not be empty'),
-  zipCode: z.string({ error: 'zipCode is required' }).min(1, 'zipCode must not be empty'),
-  country: z.string({ error: 'country is required' }).min(1, 'country must not be empty'),
-  phone: z.string({ error: 'phone is required' }).min(1, 'phone must not be empty'),
+  firstName: z
+    .string({ error: 'firstName is required' })
+    .trim()
+    .min(1, 'firstName must not be empty'),
+  lastName: z.string({ error: 'lastName is required' }).trim().min(1, 'lastName must not be empty'),
+  street: z.string({ error: 'street is required' }).trim().min(1, 'street must not be empty'),
+  city: z.string({ error: 'city is required' }).trim().min(1, 'city must not be empty'),
+  state: z.string({ error: 'state is required' }).trim().min(1, 'state must not be empty'),
+  zipCode: z.string({ error: 'zipCode is required' }).trim().min(1, 'zipCode must not be empty'),
+  country: z.string({ error: 'country is required' }).trim().min(1, 'country must not be empty'),
+  phone: z.string({ error: 'phone is required' }).trim().min(1, 'phone must not be empty'),
 } as const;
 
 export const addressCreateSchema = z

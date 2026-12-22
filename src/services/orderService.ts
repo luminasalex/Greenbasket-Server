@@ -9,6 +9,7 @@ import {
   stores,
 } from '../db/collections.js';
 import { Cart, Order, OrderItem, Payment, PaymentProvider, Product } from '../types/database.js';
+import { isValidMoney } from '../validators/schemas.js';
 import { getCustomerProfile } from './customerService.js';
 import { addStock, deductStock } from './productService.js';
 import { ServiceError } from './serviceError.js';
@@ -34,11 +35,7 @@ export interface StoreOrderGroup {
 
 function getDiscountCents(product: Product, priceCents: number): number {
   if (product.discountPrice === undefined) return 0;
-  if (
-    !Number.isFinite(product.discountPrice) ||
-    product.discountPrice < 0 ||
-    product.discountPrice > product.price
-  ) {
+  if (!isValidMoney(product.discountPrice) || product.discountPrice > product.price) {
     throw new ServiceError(
       `Product ${product._id?.toHexString() ?? ''} has an invalid discount price`,
       500
@@ -100,9 +97,29 @@ export function calculateOrderPrices(
     if (!product) {
       throw new ServiceError(`Product ${productId.toHexString()} was not found`, 404);
     }
-    if (!Number.isFinite(product.price) || product.price < 0) {
+    if (!isValidMoney(product.price)) {
       throw new ServiceError(
         `Product ${product._id?.toHexString() ?? ''} has an invalid price`,
+        500
+      );
+    }
+    if (!product.isActive) {
+      throw new ServiceError(`Product ${productId.toHexString()} is no longer available`, 409);
+    }
+    if (!Number.isSafeInteger(product.stock) || product.stock < 0) {
+      throw new ServiceError(`Product ${productId.toHexString()} has invalid stock`, 500);
+    }
+    if (quantity > product.stock) {
+      throw new ServiceError(`Insufficient stock for product ${productId.toHexString()}`, 409);
+    }
+    if (
+      product.comparePrice !== undefined &&
+      (!Number.isFinite(product.comparePrice) ||
+        product.comparePrice < 0 ||
+        product.comparePrice < product.price)
+    ) {
+      throw new ServiceError(
+        `Product ${product._id?.toHexString() ?? ''} has an invalid compare price`,
         500
       );
     }

@@ -1,6 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { carts, products } from '../db/collections.js';
 import { Cart, CartItem } from '../types/database.js';
+import { isValidMoney } from '../validators/schemas.js';
 import { getCustomerProfile } from './customerService.js';
 import { ServiceError } from './serviceError.js';
 import { nonNegativeInteger, positiveInteger, toObjectId } from './serviceValidation.js';
@@ -73,7 +74,8 @@ export async function addItemToCart(
     const currentItem = cart.items.find((item) => item.productId.equals(id));
     if (currentItem) {
       const currentQuantity = positiveInteger(currentItem.quantity, 'Stored cart quantity');
-      if (currentQuantity + amount > product.stock) {
+      const nextQuantity = currentQuantity + amount;
+      if (!Number.isSafeInteger(nextQuantity) || nextQuantity > product.stock) {
         throw new ServiceError('Requested quantity exceeds available stock', 409);
       }
       const update = await carts().updateOne(
@@ -201,13 +203,26 @@ export async function calculateCartTotal(cart: Cart | null): Promise<number> {
     .toArray();
   const productsById = new Map(productList.map((product) => [product._id!.toHexString(), product]));
 
-  return (
-    items.reduce((total, item) => {
-      const product = productsById.get(item.productId.toHexString());
-      if (!product) {
-        throw new ServiceError(`Product ${item.productId.toHexString()} is unavailable`, 409);
-      }
-      return total + Math.round(product.price * 100) * item.quantity;
-    }, 0) / 100
-  );
+  let totalCents = 0;
+  for (const item of items) {
+    const product = productsById.get(item.productId.toHexString());
+    if (!product) {
+      throw new ServiceError(`Product ${item.productId.toHexString()} is unavailable`, 409);
+    }
+    if (!product.isActive) {
+      throw new ServiceError(`Product ${item.productId.toHexString()} is unavailable`, 409);
+    }
+    if (!Number.isSafeInteger(product.stock) || item.quantity > product.stock) {
+      throw new ServiceError(`Insufficient stock for product ${item.productId.toHexString()}`, 409);
+    }
+    if (!isValidMoney(product.price)) {
+      throw new ServiceError(`Product ${item.productId.toHexString()} has an invalid price`, 500);
+    }
+    const lineCents = Math.round(product.price * 100) * item.quantity;
+    if (!Number.isSafeInteger(lineCents) || !Number.isSafeInteger(totalCents + lineCents)) {
+      throw new ServiceError('Cart total exceeds the supported amount', 400);
+    }
+    totalCents += lineCents;
+  }
+  return totalCents / 100;
 }

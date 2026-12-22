@@ -113,3 +113,40 @@ test('applies database discount prices and rejects discounts above the listed pr
     false
   );
 });
+
+test('rejects unavailable stock and invalid stored inventory during price calculation', () => {
+  const storeId = new ObjectId();
+  const productId = new ObjectId();
+  const inactive = createProduct(productId, storeId, 10);
+  inactive.isActive = false;
+  assert.throws(
+    () =>
+      calculateOrderPrices(
+        [{ productId, quantity: 1 }],
+        new Map([[productId.toHexString(), inactive]])
+      ),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 409
+  );
+
+  const lowStock = createProduct(productId, storeId, 10);
+  lowStock.stock = 1;
+  assert.throws(
+    () =>
+      calculateOrderPrices(
+        [{ productId, quantity: 2 }],
+        new Map([[productId.toHexString(), lowStock]])
+      ),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 409
+  );
+
+  const invalidStock = createProduct(productId, storeId, 10);
+  invalidStock.stock = -1;
+  assert.throws(
+    () =>
+      calculateOrderPrices(
+        [{ productId, quantity: 1 }],
+        new Map([[productId.toHexString(), invalidStock]])
+      ),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 500
+  );
+});

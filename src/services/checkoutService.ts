@@ -4,6 +4,7 @@ import { Address, Order, PaymentProvider, Product } from '../types/database.js';
 import { getCartItemCount } from './cartService.js';
 import { getCustomerProfile } from './customerService.js';
 import { ServiceError } from './serviceError.js';
+import { addressCreateSchema } from '../validators/schemas.js';
 import {
   calculateOrderPrices,
   normalizeOrderItems,
@@ -24,7 +25,7 @@ export interface CheckoutOrder {
 }
 
 function toAddressSnapshot(address: Address): Record<string, unknown> {
-  return {
+  const parsed = addressCreateSchema.safeParse({
     label: address.label,
     firstName: address.firstName,
     lastName: address.lastName,
@@ -34,6 +35,20 @@ function toAddressSnapshot(address: Address): Record<string, unknown> {
     zipCode: address.zipCode,
     country: address.country,
     phone: address.phone,
+  });
+  if (!parsed.success) {
+    throw new ServiceError('Saved delivery address is invalid', 400);
+  }
+  return {
+    label: parsed.data.label,
+    firstName: parsed.data.firstName,
+    lastName: parsed.data.lastName,
+    street: parsed.data.street,
+    city: parsed.data.city,
+    state: parsed.data.state,
+    zipCode: parsed.data.zipCode,
+    country: parsed.data.country,
+    phone: parsed.data.phone,
   };
 }
 

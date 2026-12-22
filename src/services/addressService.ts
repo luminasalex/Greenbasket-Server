@@ -11,36 +11,12 @@
  */
 
 import { ClientSession, ObjectId } from 'mongodb';
-import { z } from 'zod';
 import { addresses, getMongoClient } from '../db/collections.js';
 import { Address } from '../types/database.js';
+import { addressCreateSchema, addressUpdateSchema } from '../validators/schemas.js';
 import { getCustomerProfile } from './customerService.js';
 import { ServiceError } from './serviceError.js';
 import { toObjectId } from './serviceValidation.js';
-
-const addressFieldsSchema = z.object({
-  label: z.enum(['home', 'work', 'other']),
-  firstName: z.string().trim().min(1),
-  lastName: z.string().trim().min(1),
-  street: z.string().trim().min(1),
-  city: z.string().trim().min(1),
-  state: z.string().trim().min(1),
-  zipCode: z.string().trim().min(1),
-  country: z.string().trim().min(1),
-  phone: z.string().trim().min(1),
-});
-
-const createAddressSchema = addressFieldsSchema
-  .extend({ isDefault: z.boolean().default(false) })
-  .strict();
-
-const updateAddressSchema = addressFieldsSchema
-  .partial()
-  .extend({ isDefault: z.boolean().optional() })
-  .strict()
-  .refine((data) => Object.keys(data).length > 0, {
-    message: 'At least one address field must be provided',
-  });
 
 async function withAddressTransaction<T>(
   operation: (session: ClientSession) => Promise<T>
@@ -75,7 +51,7 @@ async function withAddressTransaction<T>(
 export async function createAddress(userId: ObjectId, addressData: unknown): Promise<Address> {
   await getCustomerProfile(userId);
 
-  const parsed = createAddressSchema.safeParse(addressData);
+  const parsed = addressCreateSchema.safeParse(addressData);
   if (!parsed.success) {
     throw new ServiceError(parsed.error.issues[0]?.message ?? 'Invalid address', 400);
   }
@@ -130,7 +106,7 @@ export async function updateAddress(
 ): Promise<Address> {
   await getCustomerProfile(userId);
   const aid = toObjectId(addressId, 'Address ID');
-  const parsed = updateAddressSchema.safeParse(addressData);
+  const parsed = addressUpdateSchema.safeParse(addressData);
   if (!parsed.success) {
     throw new ServiceError(parsed.error.issues[0]?.message ?? 'Invalid address update', 400);
   }
