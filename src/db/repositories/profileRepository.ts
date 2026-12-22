@@ -1,4 +1,4 @@
-import { ObjectId } from 'mongodb';
+import { Filter, ObjectId } from 'mongodb';
 import { Profile } from '../../types/database.js';
 import { profiles } from '../collections.js';
 import { BaseRepository } from './baseRepository.js';
@@ -26,5 +26,21 @@ export class ProfileRepository extends BaseRepository<Profile> {
 
   async findByStoreId(storeId: ObjectId): Promise<Profile | null> {
     return this.findOne({ storeId });
+  }
+
+  async assignStoreIfMissing(profileId: ObjectId, storeId: ObjectId): Promise<Profile | null> {
+    const filter: Filter<Profile> = {
+      _id: profileId,
+      role: 'store_manager',
+      isActive: true,
+      isApproved: true,
+      storeId: { $exists: false },
+    };
+    const result = await this.collection.findOneAndUpdate(
+      filter,
+      { $set: { storeId, updatedAt: new Date() } },
+      { returnDocument: 'after' }
+    );
+    return result ?? this.findById(profileId);
   }
 }

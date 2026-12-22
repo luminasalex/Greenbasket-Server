@@ -2,18 +2,16 @@ import { NextFunction, Request, Response } from 'express';
 import { asyncHandler } from './asyncHandler.js';
 import { sendError } from '../lib/response.js';
 import { ProfileRepository } from '../db/repositories/profileRepository.js';
+import { StoreRepository } from '../db/repositories/storeRepository.js';
 import { AuthenticatedRequest } from './auth.js';
 
-/**
- * Store manager approval middleware.
- * Loads the user's profile from the `profiles` collection and requires
- * `role === 'store_manager'` and `isApproved === true`.
- * Rejects unapproved managers with HTTP 403.
- *
- * Must be used after `authenticate`.
- */
-export const requireManagerApproval = asyncHandler(
-  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+export function createManagerApproval(
+  dependencies: {
+    profileRepository?: Pick<ProfileRepository, 'findByBetterAuthId' | 'assignStoreIfMissing'>;
+    storeRepository?: Pick<StoreRepository, 'findActiveByOwnerId'>;
+  } = {}
+) {
+  return asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const authReq = req as AuthenticatedRequest;
 
     if (!authReq.user) {
@@ -21,8 +19,9 @@ export const requireManagerApproval = asyncHandler(
       return;
     }
 
-    const profileRepository = new ProfileRepository();
-    const profile = await profileRepository.findByBetterAuthId(authReq.user.id);
+    const profileRepository = dependencies.profileRepository ?? new ProfileRepository();
+    const storeRepository = dependencies.storeRepository ?? new StoreRepository();
+    let profile = await profileRepository.findByBetterAuthId(authReq.user.id);
 
     if (!profile) {
       sendError(res, 'Forbidden', 403);
@@ -34,7 +33,25 @@ export const requireManagerApproval = asyncHandler(
       return;
     }
 
+    if (profile.isActive && !profile.storeId && profile._id) {
+      const ownedStore = await storeRepository.findActiveByOwnerId(profile._id);
+      if (ownedStore?._id) {
+        profile =
+          (await profileRepository.assignStoreIfMissing(profile._id, ownedStore._id)) ?? profile;
+      }
+    }
+
     authReq.profile = profile;
     next();
-  }
-);
+  });
+}
+
+/**
+ * Store manager approval middleware.
+ * Loads the user's profile from the `profiles` collection and requires
+ * `role === 'store_manager'` and `isApproved === true`.
+ * Rejects unapproved managers with HTTP 403.
+ *
+ * Must be used after `authenticate`.
+ */
+export const requireManagerApproval = createManagerApproval();

@@ -16,6 +16,10 @@ export class StoreRepository extends BaseRepository<Store> {
     return this.findOne({ ownerId });
   }
 
+  async findActiveByOwnerId(ownerId: ObjectId): Promise<Store | null> {
+    return this.findOne({ ownerId, isActive: true });
+  }
+
   async findActive(): Promise<Store[]> {
     return this.find({ isActive: true });
   }
