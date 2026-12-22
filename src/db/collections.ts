@@ -63,7 +63,15 @@ export const INDEXES: Record<keyof typeof COLLECTIONS, IndexSpec[]> = {
   ],
   payments: [
     { keys: { transactionId: 1 }, options: { unique: true, sparse: true } },
-    // orderId intentionally NOT unique — allows multiple payment attempts per order
+    // COD is one unpaid collection record per order; SSLCommerz retries remain allowed.
+    {
+      keys: { orderId: 1, provider: 1 },
+      options: {
+        unique: true,
+        partialFilterExpression: { provider: 'cod' },
+      },
+    },
+    // orderId remains non-unique for SSLCommerz/payment retries.
     { keys: { orderId: 1 } },
     { keys: { status: 1 } },
   ],

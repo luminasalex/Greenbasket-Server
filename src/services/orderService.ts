@@ -8,7 +8,15 @@ import {
   profiles,
   stores,
 } from '../db/collections.js';
-import { Cart, Order, OrderItem, Payment, PaymentProvider, Product } from '../types/database.js';
+import {
+  Cart,
+  Order,
+  OrderItem,
+  Payment,
+  PaymentProvider,
+  Product,
+  Store,
+} from '../types/database.js';
 import { isValidMoney } from '../validators/schemas.js';
 import { getCustomerProfile } from './customerService.js';
 import { addStock, deductStock } from './productService.js';
@@ -31,6 +39,45 @@ export interface OrderPriceCalculation {
 export interface StoreOrderGroup {
   storeId: ObjectId;
   items: OrderLine[];
+}
+
+export function validateCodStoreEligibility(
+  store: Pick<Store, 'name' | 'isActive' | 'acceptsCod'> | null
+): void {
+  if (!store || !store.isActive) {
+    throw new ServiceError('A store in this cart is no longer active', 409);
+  }
+  if (!store.acceptsCod) {
+    throw new ServiceError(`${store.name} does not accept cash on delivery`, 400);
+  }
+}
+
+export function createPendingCodPayment(
+  orderId: ObjectId,
+  userId: ObjectId,
+  amount: number,
+  now: Date = new Date()
+): Omit<Payment, '_id'> {
+  if (!isValidMoney(amount)) {
+    throw new ServiceError('COD payment amount is invalid', 400);
+  }
+  return {
+    orderId,
+    userId,
+    amount,
+    currency: 'USD',
+    status: 'pending',
+    provider: 'cod',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function getCodCancellationUpdates(): {
+  orderPaymentStatus: 'failed';
+  paymentStatus: 'failed';
+} {
+  return { orderPaymentStatus: 'failed', paymentStatus: 'failed' };
 }
 
 function getDiscountCents(product: Product, priceCents: number): number {
@@ -243,11 +290,8 @@ export async function placeOrderTransaction(
 
     for (const group of itemsByStore.values()) {
       const store = activeStoresById.get(group.storeId.toHexString());
-      if (!store) {
-        throw new ServiceError('A store in this cart is no longer active', 409);
-      }
-      if (paymentProvider === 'cod' && !store.acceptsCod) {
-        throw new ServiceError(`${store.name} does not accept cash on delivery`, 400);
+      if (paymentProvider === 'cod') {
+        validateCodStoreEligibility(store ?? null);
       }
     }
 
@@ -285,16 +329,28 @@ export async function placeOrderTransaction(
       const orderResult = await orders().insertOne(order, { session: activeSession });
       const orderId = orderResult.insertedId;
 
-      const payment: Omit<Payment, '_id'> = {
-        orderId,
-        userId,
-        amount: priceCalc.total,
-        currency: 'USD',
-        status: 'pending',
-        provider: paymentProvider,
-        createdAt: now,
-        updatedAt: now,
-      };
+      const payment: Omit<Payment, '_id'> =
+        paymentProvider === 'cod'
+          ? createPendingCodPayment(orderId, userId, priceCalc.total, now)
+          : {
+              orderId,
+              userId,
+              amount: priceCalc.total,
+              currency: 'USD',
+              status: 'pending',
+              provider: paymentProvider,
+              createdAt: now,
+              updatedAt: now,
+            };
+      if (paymentProvider === 'cod') {
+        const existingCodPayment = await payments().findOne(
+          { orderId, provider: 'cod' },
+          { session: activeSession }
+        );
+        if (existingCodPayment) {
+          throw new ServiceError('A COD payment record already exists for this order', 409);
+        }
+      }
       const paymentResult = await payments().insertOne(payment, { session: activeSession });
       const linkedOrder = await orders().updateOne(
         { _id: orderId, userId },
@@ -389,11 +445,28 @@ export async function cancelOrder(
         status: { $in: ['pending', 'confirmed'] },
         paymentStatus: { $ne: 'paid' },
       },
-      { $set: { status: 'cancelled', updatedAt: new Date() } },
+      {
+        $set: {
+          status: 'cancelled',
+          updatedAt: new Date(),
+          ...(order.paymentProvider === 'cod'
+            ? { paymentStatus: getCodCancellationUpdates().orderPaymentStatus }
+            : {}),
+        },
+      },
       { session }
     );
     if (update.matchedCount !== 1) {
       throw new ServiceError('Order changed while cancellation was processing', 409);
+    }
+
+    if (order.paymentProvider === 'cod') {
+      const codCancellation = getCodCancellationUpdates();
+      await payments().updateMany(
+        { orderId: id, userId, provider: 'cod', status: 'pending' },
+        { $set: { status: codCancellation.paymentStatus, updatedAt: new Date() } },
+        { session }
+      );
     }
 
     const refundedItems: Array<{ productId: ObjectId; quantity: number }> = [];

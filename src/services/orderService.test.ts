@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ObjectId } from 'mongodb';
 import { Product } from '../types/database.js';
+import { INDEXES } from '../db/collections.js';
 import { productSchema } from '../validators/schemas.js';
 import { ServiceError } from './serviceError.js';
 import {
   calculateOrderPrices,
+  createPendingCodPayment,
+  getCodCancellationUpdates,
   normalizeOrderItems,
   normalizeRefundItems,
+  validateCodStoreEligibility,
 } from './orderService.js';
 
 function createProduct(
@@ -33,6 +37,70 @@ function createProduct(
     updatedAt: now,
   };
 }
+
+test('COD creates one pending unpaid payment record for the order', () => {
+  const orderId = new ObjectId();
+  const userId = new ObjectId();
+  const now = new Date('2026-12-22T00:00:00.000Z');
+  const payment = createPendingCodPayment(orderId, userId, 25.5, now);
+
+  assert.deepEqual(payment, {
+    orderId,
+    userId,
+    amount: 25.5,
+    currency: 'USD',
+    status: 'pending',
+    provider: 'cod',
+    createdAt: now,
+    updatedAt: now,
+  });
+  assert.throws(
+    () => createPendingCodPayment(orderId, userId, 1.005),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 400
+  );
+});
+
+test('COD rejects inactive or COD-ineligible stores', () => {
+  assert.doesNotThrow(() =>
+    validateCodStoreEligibility({
+      name: 'Eligible Store',
+      isActive: true,
+      acceptsCod: true,
+    })
+  );
+  assert.throws(
+    () =>
+      validateCodStoreEligibility({
+        name: 'Closed Store',
+        isActive: false,
+        acceptsCod: true,
+      }),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 409
+  );
+  assert.throws(
+    () =>
+      validateCodStoreEligibility({
+        name: 'Online-only Store',
+        isActive: true,
+        acceptsCod: false,
+      }),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 400
+  );
+});
+
+test('COD cancellation remains unpaid and duplicate COD payments are constrained', () => {
+  assert.deepEqual(getCodCancellationUpdates(), {
+    orderPaymentStatus: 'failed',
+    paymentStatus: 'failed',
+  });
+
+  const codIndex = INDEXES.payments.find(
+    (index) =>
+      index.options?.unique === true && index.options.partialFilterExpression?.provider === 'cod'
+  );
+  assert.ok(codIndex);
+  assert.deepEqual(codIndex.keys, { orderId: 1, provider: 1 });
+});
 
 test('normalizes duplicate product lines and discards client price fields', () => {
   const productId = new ObjectId();
