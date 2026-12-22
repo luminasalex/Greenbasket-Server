@@ -4,7 +4,11 @@ import { ObjectId } from 'mongodb';
 import { Product } from '../types/database.js';
 import { productSchema } from '../validators/schemas.js';
 import { ServiceError } from './serviceError.js';
-import { calculateOrderPrices, normalizeOrderItems } from './orderService.js';
+import {
+  calculateOrderPrices,
+  normalizeOrderItems,
+  normalizeRefundItems,
+} from './orderService.js';
 
 function createProduct(
   id: ObjectId,
@@ -38,6 +42,20 @@ test('normalizes duplicate product lines and discards client price fields', () =
   ];
 
   assert.deepEqual(normalizeOrderItems(clientItems), [{ productId, quantity: 3 }]);
+});
+
+test('normalizes cancellation refunds without double-restocking duplicate lines', () => {
+  const productId = new ObjectId();
+  const duplicateLines = [
+    { productId, quantity: 2 },
+    { productId: new ObjectId(productId.toHexString()), quantity: 3 },
+  ];
+
+  assert.deepEqual(normalizeRefundItems(duplicateLines), [{ productId, quantity: 5 }]);
+  assert.throws(
+    () => normalizeRefundItems([{ productId, quantity: 0 }]),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 400
+  );
 });
 
 test('calculates totals from database prices and splits items by store', () => {

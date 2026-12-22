@@ -326,12 +326,20 @@ export async function getLowStockProducts(
 export async function addStock(
   productId: ObjectId | string,
   quantity: number,
-  session?: ClientSession
+  session?: ClientSession,
+  expectedStoreId?: ObjectId | string
 ): Promise<Product | null> {
   const id = toObjectId(productId, 'Product ID');
   const amount = positiveInteger(quantity);
+  const filter: Filter<Product> = {
+    _id: id,
+    stock: { $lte: Number.MAX_SAFE_INTEGER - amount },
+  };
+  if (expectedStoreId !== undefined) {
+    filter.storeId = toObjectId(expectedStoreId, 'Store ID');
+  }
   return products().findOneAndUpdate(
-    { _id: id },
+    filter,
     { $inc: { stock: amount }, $set: { updatedAt: new Date() } },
     { returnDocument: 'after', ...(session ? { session } : {}) }
   );
@@ -343,12 +351,21 @@ export async function addStock(
 export async function deductStock(
   productId: ObjectId | string,
   quantity: number,
-  session?: ClientSession
+  session?: ClientSession,
+  expectedStoreId?: ObjectId | string
 ): Promise<{ success: boolean; newStock: number; error?: string }> {
   const id = toObjectId(productId, 'Product ID');
   const amount = positiveInteger(quantity);
+  const filter: Filter<Product> = {
+    _id: id,
+    isActive: true,
+    stock: { $gte: amount },
+  };
+  if (expectedStoreId !== undefined) {
+    filter.storeId = toObjectId(expectedStoreId, 'Store ID');
+  }
   const updated = await products().findOneAndUpdate(
-    { _id: id, isActive: true, stock: { $gte: amount } },
+    filter,
     { $inc: { stock: -amount }, $set: { updatedAt: new Date() } },
     { returnDocument: 'after', ...(session ? { session } : {}) }
   );

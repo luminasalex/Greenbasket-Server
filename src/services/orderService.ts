@@ -72,6 +72,31 @@ export function normalizeOrderItems(
   return [...grouped.values()];
 }
 
+export function normalizeRefundItems(
+  items: readonly { productId: ObjectId | string; quantity: number }[]
+): Array<{ productId: ObjectId; quantity: number }> {
+  if (!Array.isArray(items)) {
+    throw new ServiceError('Stored order items are invalid', 400);
+  }
+
+  const grouped = new Map<string, { productId: ObjectId; quantity: number }>();
+  for (const item of items) {
+    if (!item || typeof item !== 'object') {
+      throw new ServiceError('Stored order item is invalid', 400);
+    }
+    const productId = toObjectId(item.productId, 'Product ID');
+    const quantity = positiveInteger(item.quantity, 'Stored order quantity');
+    const key = productId.toHexString();
+    const existing = grouped.get(key);
+    const combinedQuantity = (existing?.quantity ?? 0) + quantity;
+    if (!Number.isSafeInteger(combinedQuantity)) {
+      throw new ServiceError('Stored order quantity exceeds the supported range', 400);
+    }
+    grouped.set(key, { productId, quantity: combinedQuantity });
+  }
+  return [...grouped.values()];
+}
+
 /**
  * Calculate one store order using current product prices, 5% tax, and fixed $5 shipping.
  */
@@ -289,7 +314,16 @@ export async function placeOrderTransaction(
     }
 
     for (const item of normalizedItems) {
-      const deduction = await deductStock(item.productId, item.quantity, activeSession);
+      const product = productsById.get(item.productId.toHexString());
+      if (!product) {
+        throw new ServiceError(`Product ${item.productId.toHexString()} was not found`, 404);
+      }
+      const deduction = await deductStock(
+        item.productId,
+        item.quantity,
+        activeSession,
+        product.storeId
+      );
       if (!deduction.success) {
         throw new ServiceError(
           deduction.error ?? 'Stock changed during checkout; please retry',
@@ -363,13 +397,25 @@ export async function cancelOrder(
     }
 
     const refundedItems: Array<{ productId: ObjectId; quantity: number }> = [];
-    for (const item of order.items) {
-      const quantity = positiveInteger(item.quantity, 'Stored order quantity');
-      const restored = await addStock(item.productId, quantity, session);
-      if (!restored) {
-        throw new ServiceError(`Product ${item.productId.toHexString()} no longer exists`, 409);
+    for (const { productId, quantity } of normalizeRefundItems(order.items)) {
+      const product = await products().findOne(
+        { _id: productId, storeId: order.storeId },
+        { session }
+      );
+      if (!product) {
+        throw new ServiceError(
+          `Product ${productId.toHexString()} does not belong to this store`,
+          409
+        );
       }
-      refundedItems.push({ productId: item.productId, quantity });
+      const restored = await addStock(productId, quantity, session, order.storeId);
+      if (!restored) {
+        throw new ServiceError(
+          `Product ${productId.toHexString()} could not be restocked safely`,
+          409
+        );
+      }
+      refundedItems.push({ productId, quantity });
     }
 
     await session.commitTransaction();
@@ -418,6 +464,7 @@ export async function getOrdersByStore(managerProfileId: ObjectId): Promise<Orde
   const store = await stores().findOne({
     _id: manager.storeId,
     ownerId: managerProfileId,
+    isActive: true,
   });
   if (!store?._id) {
     throw new ServiceError('No active store is assigned to this manager', 404);
