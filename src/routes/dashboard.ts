@@ -16,6 +16,8 @@ const router = Router();
 const requireAdmin = [authenticate, requireRole('admin')];
 const requireApprovedManager = [authenticate, requireManagerApproval];
 
+router.get('/me', authenticate, asyncHandler(dashboardController.getMe));
+
 /**
  * Admin dashboard routes — strictly restricted to admin profiles.
  */

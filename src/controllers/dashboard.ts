@@ -3,6 +3,7 @@ import { ObjectId } from 'mongodb';
 import { sendSuccess } from '../lib/response.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import {
+  getDashboardIdentity,
   getPaymentTransactionSummary,
   getPlatformStats,
   getStoreDashboardStats,
@@ -75,6 +76,7 @@ function paginateOrders(orderList: readonly Order[], page: number, limit: number
 
 export function createDashboardController(
   services: {
+    getDashboardIdentity?: typeof getDashboardIdentity;
     getPlatformStats?: typeof getPlatformStats;
     getUserCounts?: typeof getUserCounts;
     getPaymentTransactionSummary?: typeof getPaymentTransactionSummary;
@@ -83,6 +85,7 @@ export function createDashboardController(
   } = {}
 ) {
   const {
+    getDashboardIdentity: fetchDashboardIdentity = getDashboardIdentity,
     getPlatformStats: fetchPlatformStats = getPlatformStats,
     getUserCounts: fetchUserCounts = getUserCounts,
     getPaymentTransactionSummary: fetchPaymentSummary = getPaymentTransactionSummary,
@@ -91,6 +94,16 @@ export function createDashboardController(
   } = services;
 
   return {
+    /** Any authenticated user: return minimal authoritative dashboard identity. */
+    getMe: async (req: Request, res: Response): Promise<Response> => {
+      const user = (req as AuthenticatedRequest).user;
+      if (!user?.id) {
+        throw new ServiceError('Authenticated user is missing', 401);
+      }
+      const identity = await fetchDashboardIdentity(user.id);
+      return sendSuccess(res, identity, 'Dashboard identity retrieved');
+    },
+
     /** Admin: platform-wide overview statistics. */
     getAdminStats: async (req: Request, res: Response): Promise<Response> => {
       const stats = await fetchPlatformStats(sessionProfileId(req));

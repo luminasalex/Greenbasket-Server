@@ -57,6 +57,9 @@ function createFakeDataStore(config: {
     async findProfileById(profileId) {
       return (config.profiles ?? []).find((p) => p._id?.equals(profileId)) ?? null;
     },
+    async findProfileByBetterAuthId(betterAuthId) {
+      return (config.profiles ?? []).find((p) => p.betterAuthId === betterAuthId) ?? null;
+    },
     async findActiveOwnedStore(storeId, ownerId) {
       return (
         (config.stores ?? []).find(
@@ -94,6 +97,38 @@ function createFakeDataStore(config: {
 
   return { store, capturedPipelines };
 }
+
+test('getDashboardIdentity returns only authoritative role and account status fields', async () => {
+  const cases = [
+    { role: 'customer' as const, isApproved: true },
+    { role: 'admin' as const, isApproved: true },
+    { role: 'store_manager' as const, isApproved: true },
+    { role: 'store_manager' as const, isApproved: false },
+  ];
+
+  for (const profileData of cases) {
+    const profile = createProfile(profileData);
+    const service = createDashboardService({
+      store: createFakeDataStore({ profiles: [profile] }).store,
+    });
+
+    assert.deepEqual(await service.getDashboardIdentity(profile.betterAuthId), {
+      id: profile._id!.toHexString(),
+      role: profile.role,
+      isApproved: profile.isApproved,
+      isActive: profile.isActive,
+    });
+  }
+});
+
+test('getDashboardIdentity rejects an authenticated user without an application profile', async () => {
+  const service = createDashboardService({ store: createFakeDataStore({}).store });
+
+  await assert.rejects(
+    service.getDashboardIdentity('missing-profile'),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 403
+  );
+});
 
 test('getPlatformStats aggregates admin metrics without store scoping', async () => {
   const admin = createProfile({ role: 'admin' });

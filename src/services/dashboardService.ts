@@ -78,8 +78,16 @@ export interface StoreDashboardStats {
   dailySales: DailySalesPoint[];
 }
 
+export interface DashboardIdentity {
+  id: string;
+  role: Profile['role'];
+  isApproved: boolean;
+  isActive: boolean;
+}
+
 export interface DashboardDataStore {
   findProfileById(profileId: ObjectId): Promise<Profile | null>;
+  findProfileByBetterAuthId(betterAuthId: string): Promise<Profile | null>;
   findActiveOwnedStore(storeId: ObjectId, ownerId: ObjectId): Promise<Store | null>;
   aggregateProfiles(pipeline: Document[]): Promise<Document[]>;
   aggregateStores(pipeline: Document[]): Promise<Document[]>;
@@ -154,6 +162,11 @@ function wrapAggregationError(context: string, error: unknown): never {
 function defaultDashboardDataStore(): DashboardDataStore {
   return {
     findProfileById: (profileId) => profiles().findOne({ _id: profileId }),
+    findProfileByBetterAuthId: (betterAuthId) =>
+      profiles().findOne(
+        { betterAuthId },
+        { projection: { _id: 1, role: 1, isApproved: 1, isActive: 1 } }
+      ),
     findActiveOwnedStore: (storeId, ownerId) =>
       stores().findOne({ _id: storeId, ownerId, isActive: true }),
     aggregateProfiles: (pipeline) => profiles().aggregate(pipeline).toArray(),
@@ -179,10 +192,7 @@ export function buildUserCountsPipeline(): Document[] {
                 $sum: {
                   $cond: [
                     {
-                      $and: [
-                        { $eq: ['$role', 'store_manager'] },
-                        { $eq: ['$isApproved', false] },
-                      ],
+                      $and: [{ $eq: ['$role', 'store_manager'] }, { $eq: ['$isApproved', false] }],
                     },
                     1,
                     0,
@@ -383,8 +393,7 @@ function parseOrderSummary(rows: Document[]): StoreSalesSummary {
 function parsePaymentSummary(rows: Document[]): PaymentSummary {
   const result = emptyPaymentSummary();
   const facet = rows[0] as
-    | { totals?: Document[]; byStatus?: Document[]; byProvider?: Document[] }
-    | undefined;
+    { totals?: Document[]; byStatus?: Document[]; byProvider?: Document[] } | undefined;
   const totalRow = facet?.totals?.[0];
   if (totalRow) {
     result.totalTransactions = safeCount(totalRow.totalTransactions);
@@ -421,6 +430,24 @@ export function createDashboardService(dependencies: DashboardServiceDependencie
       throw new ServiceError('Active admin profile required', 403);
     }
     return profile;
+  }
+
+  async function getDashboardIdentity(betterAuthId: string): Promise<DashboardIdentity> {
+    if (!betterAuthId) {
+      throw new ServiceError('Authenticated user ID is required', 401);
+    }
+
+    const profile = await store.findProfileByBetterAuthId(betterAuthId);
+    if (!profile?._id) {
+      throw new ServiceError('Profile not found', 403);
+    }
+
+    return {
+      id: profile._id.toHexString(),
+      role: profile.role,
+      isApproved: profile.isApproved,
+      isActive: profile.isActive,
+    };
   }
 
   async function requireStoreManagerStore(managerProfileId: ObjectId | string): Promise<Store> {
@@ -560,6 +587,7 @@ export function createDashboardService(dependencies: DashboardServiceDependencie
   }
 
   return {
+    getDashboardIdentity,
     getPlatformStats,
     getStoreDashboardStats,
     getUserCounts,
@@ -570,6 +598,7 @@ export function createDashboardService(dependencies: DashboardServiceDependencie
 const defaultDashboardService = createDashboardService();
 
 export const getPlatformStats = defaultDashboardService.getPlatformStats;
+export const getDashboardIdentity = defaultDashboardService.getDashboardIdentity;
 export const getStoreDashboardStats = defaultDashboardService.getStoreDashboardStats;
 export const getUserCounts = defaultDashboardService.getUserCounts;
 export const getPaymentTransactionSummary = defaultDashboardService.getPaymentTransactionSummary;

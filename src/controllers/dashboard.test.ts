@@ -4,7 +4,9 @@ import type { Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { createDashboardController } from './dashboard.js';
 import dashboardRouter from '../routes/dashboard.js';
+import { authenticate } from '../middleware/auth.js';
 import {
+  getDashboardIdentity,
   getPaymentTransactionSummary,
   getPlatformStats,
   getStoreDashboardStats,
@@ -70,6 +72,44 @@ function makeOrder(userId: ObjectId, overrides: Partial<Order> = {}): Order {
     ...overrides,
   };
 }
+
+test('dashboardController.getMe uses the verified Better Auth user ID and returns minimal profile data', async () => {
+  const authUserId = 'better-auth-user-123';
+  const identity = {
+    id: new ObjectId().toHexString(),
+    role: 'store_manager' as const,
+    isApproved: false,
+    isActive: true,
+  };
+  let receivedAuthUserId: string | undefined;
+  const controller = createDashboardController({
+    getDashboardIdentity: mock.fn(async (id: string) => {
+      receivedAuthUserId = id;
+      return identity;
+    }) as unknown as typeof getDashboardIdentity,
+  });
+
+  const req = {
+    user: { id: authUserId },
+    body: { role: 'admin', isApproved: true, id: 'forged-profile-id' },
+    query: { role: 'admin' },
+  } as unknown as Request;
+  const res = mockResponse();
+
+  await controller.getMe(req, res as unknown as Response);
+
+  assert.equal(receivedAuthUserId, authUserId);
+  assert.deepEqual((res.body as { data: unknown }).data, identity);
+});
+
+test('dashboardController.getMe returns 401 if its verified session user is absent', async () => {
+  const controller = createDashboardController();
+
+  await assert.rejects(
+    controller.getMe({} as Request, mockResponse() as unknown as Response),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 401
+  );
+});
 
 test('admin dashboard handlers use the session admin profile ID', async () => {
   const adminId = new ObjectId();
@@ -273,6 +313,7 @@ test('dashboard router registers all admin, manager, and customer routes with gu
 
   const paths = registered.map((r) => r.path);
   assert.deepEqual(paths, [
+    '/me',
     '/admin/stats',
     '/admin/users',
     '/admin/payments',
@@ -285,6 +326,13 @@ test('dashboard router registers all admin, manager, and customer routes with gu
 
   // Every route must include auth + role/approval middleware before handler
   for (const route of registered) {
-    assert.ok(route.middlewareCount >= 3, `Expected guards on ${route.path}`);
+    assert.ok(
+      route.middlewareCount >= (route.path === '/me' ? 2 : 3),
+      `Expected guards on ${route.path}`
+    );
   }
+
+  const meRoute = dashboardRouter.stack.find((layer) => layer.route?.path === '/me');
+  assert.ok(meRoute);
+  assert.equal(meRoute.route!.stack[0]?.handle, authenticate);
 });
