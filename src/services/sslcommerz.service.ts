@@ -1,0 +1,481 @@
+import { randomBytes } from 'node:crypto';
+import { ObjectId } from 'mongodb';
+import { getMongoClient, orders, payments } from '../db/collections.js';
+import { Order, Payment, Profile } from '../types/database.js';
+import { isValidMoney } from '../validators/schemas.js';
+import { getCustomerProfile } from './customerService.js';
+import { ServiceError } from './serviceError.js';
+import { toObjectId } from './serviceValidation.js';
+
+const SANDBOX_INIT_URL = 'https://sandbox.sslcommerz.com/gwprocess/v4/api.php';
+const SANDBOX_VALIDATION_URL =
+  'https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php';
+const REQUEST_TIMEOUT_MS = 10_000;
+
+export interface SslCommerzConfig {
+  storeId: string;
+  storePassword: string;
+  successUrl: string;
+  failUrl: string;
+  cancelUrl: string;
+  ipnUrl: string;
+}
+
+export interface SslCommerzGatewayResponse {
+  status?: string;
+  failedreason?: string;
+  GatewayPageURL?: string;
+}
+
+export interface SslCommerzValidationResponse {
+  status?: string;
+  tran_id?: string;
+  val_id?: string;
+  amount?: string | number;
+  currency?: string;
+  card_type?: string;
+  card_brand?: string;
+  store_amount?: string | number;
+}
+
+export interface SslCommerzValidatedTransaction {
+  status: 'VALID' | 'VALIDATED';
+  transactionId: string;
+  validationId: string;
+  amount: number;
+  currency: string;
+  cardType?: string;
+  cardBrand?: string;
+  storeAmount?: number;
+}
+
+export interface SslCommerzPaymentInitiation {
+  paymentId: ObjectId;
+  transactionId: string;
+  checkoutUrl: string;
+}
+
+export interface SslCommerzIpnResult {
+  processed: boolean;
+  status: 'paid' | 'already_processed';
+  transactionId: string;
+}
+
+export interface SslCommerzTransaction {
+  findPaymentByTransactionId(transactionId: string): Promise<Payment | null>;
+  markPaymentPaid(
+    payment: Payment,
+    transaction: SslCommerzValidatedTransaction,
+    updatedAt: Date
+  ): Promise<boolean>;
+}
+
+export interface SslCommerzStore {
+  findOrder(orderId: ObjectId, userId: ObjectId): Promise<Order | null>;
+  findPayment(paymentId: ObjectId): Promise<Payment | null>;
+  assignTransactionId(
+    paymentId: ObjectId,
+    transactionId: string,
+    updatedAt: Date
+  ): Promise<boolean>;
+  withTransaction<T>(work: (transaction: SslCommerzTransaction) => Promise<T>): Promise<T>;
+}
+
+type FetchGateway = typeof fetch;
+
+function getRequiredEnvironmentValue(env: NodeJS.ProcessEnv, key: string): string {
+  const value = env[key]?.trim();
+  if (!value || value.startsWith('<')) {
+    throw new ServiceError(`SSLCommerz sandbox configuration is missing ${key}`, 503);
+  }
+  return value;
+}
+
+function getCallbackUrl(env: NodeJS.ProcessEnv, key: string): string {
+  const value = getRequiredEnvironmentValue(env, key);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ServiceError(`SSLCommerz callback configuration ${key} is invalid`, 503);
+  }
+  if (
+    (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+    (env.NODE_ENV === 'production' && url.protocol !== 'https:')
+  ) {
+    throw new ServiceError(`SSLCommerz callback configuration ${key} must use a valid URL`, 503);
+  }
+  return url.toString();
+}
+
+export function readSslCommerzConfig(env: NodeJS.ProcessEnv = process.env): SslCommerzConfig {
+  return {
+    storeId: getRequiredEnvironmentValue(env, 'SSLCZ_STORE_ID'),
+    storePassword: getRequiredEnvironmentValue(env, 'SSLCZ_STORE_PASS'),
+    successUrl: getCallbackUrl(env, 'SSLCZ_SUCCESS_URL'),
+    failUrl: getCallbackUrl(env, 'SSLCZ_FAIL_URL'),
+    cancelUrl: getCallbackUrl(env, 'SSLCZ_CANCEL_URL'),
+    ipnUrl: getCallbackUrl(env, 'SSLCZ_IPN_URL'),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function readJsonResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    throw new ServiceError('SSLCommerz sandbox request failed', 502);
+  }
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ServiceError('SSLCommerz sandbox returned an invalid response', 502);
+  }
+}
+
+async function fetchGateway(
+  fetcher: FetchGateway,
+  url: string,
+  init: RequestInit
+): Promise<Response> {
+  try {
+    return await fetcher(url, {
+      ...init,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    throw new ServiceError('Could not reach SSLCommerz sandbox', 502);
+  }
+}
+
+function requireCallbackAddress(order: Order, field: string): string {
+  const value = order.address[field];
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new ServiceError('Order delivery details are incomplete for payment', 409);
+  }
+  return value.trim();
+}
+
+function normalizeAmount(value: string | number | undefined): number | null {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) && isValidMoney(amount) ? amount : null;
+}
+
+function amountsMatch(left: number, right: number): boolean {
+  return Math.round(left * 100) === Math.round(right * 100);
+}
+
+function normalizeValidatedTransaction(
+  response: SslCommerzValidationResponse,
+  transactionId: string,
+  validationId: string
+): SslCommerzValidatedTransaction {
+  const amount = normalizeAmount(response.amount);
+  const status = response.status?.toUpperCase();
+  if (
+    !amount ||
+    !response.tran_id ||
+    response.tran_id !== transactionId ||
+    !response.val_id ||
+    response.val_id !== validationId ||
+    (status !== 'VALID' && status !== 'VALIDATED') ||
+    typeof response.currency !== 'string'
+  ) {
+    throw new ServiceError('SSLCommerz transaction validation failed', 422);
+  }
+
+  const storeAmount = normalizeAmount(response.store_amount);
+  return {
+    status,
+    transactionId,
+    validationId,
+    amount,
+    currency: response.currency,
+    ...(typeof response.card_type === 'string' ? { cardType: response.card_type } : {}),
+    ...(typeof response.card_brand === 'string' ? { cardBrand: response.card_brand } : {}),
+    ...(storeAmount !== null ? { storeAmount } : {}),
+  };
+}
+
+function createTransactionId(): string {
+  return `GB${randomBytes(12).toString('hex')}`;
+}
+
+function createMongoStore(): SslCommerzStore {
+  return {
+    async findOrder(orderId, userId) {
+      return orders().findOne({ _id: orderId, userId });
+    },
+    async findPayment(paymentId) {
+      return payments().findOne({ _id: paymentId });
+    },
+    async assignTransactionId(paymentId, transactionId, updatedAt) {
+      const result = await payments().updateOne(
+        {
+          _id: paymentId,
+          provider: 'sslcommerz',
+          status: 'pending',
+          transactionId: { $exists: false },
+        },
+        { $set: { transactionId, updatedAt } }
+      );
+      return result.modifiedCount === 1;
+    },
+    async withTransaction<T>(work: (transaction: SslCommerzTransaction) => Promise<T>) {
+      const client = getMongoClient();
+      if (!client) throw new ServiceError('MongoDB client not connected', 503);
+
+      const session = client.startSession();
+      try {
+        session.startTransaction();
+        const transaction: SslCommerzTransaction = {
+          findPaymentByTransactionId: (transactionId) =>
+            payments().findOne({ transactionId, provider: 'sslcommerz' }, { session }),
+          markPaymentPaid: async (payment, validated, updatedAt) => {
+            if (!payment._id) return false;
+            const gatewayResponse: Record<string, unknown> = {
+              status: validated.status,
+              tran_id: validated.transactionId,
+              val_id: validated.validationId,
+              amount: validated.amount,
+              currency: validated.currency,
+              ...(validated.cardType ? { card_type: validated.cardType } : {}),
+              ...(validated.cardBrand ? { card_brand: validated.cardBrand } : {}),
+              ...(validated.storeAmount !== undefined
+                ? { store_amount: validated.storeAmount }
+                : {}),
+            };
+            const paymentUpdate = await payments().updateOne(
+              {
+                _id: payment._id,
+                orderId: payment.orderId,
+                provider: 'sslcommerz',
+                status: 'pending',
+                transactionId: validated.transactionId,
+                amount: payment.amount,
+                currency: payment.currency,
+              },
+              {
+                $set: {
+                  status: 'paid',
+                  valId: validated.validationId,
+                  ...(validated.cardType ? { cardType: validated.cardType } : {}),
+                  ...(validated.cardBrand ? { cardBrand: validated.cardBrand } : {}),
+                  ...(validated.storeAmount !== undefined
+                    ? { storeAmount: validated.storeAmount }
+                    : {}),
+                  gatewayResponse,
+                  updatedAt,
+                },
+              },
+              { session }
+            );
+            if (paymentUpdate.matchedCount !== 1) return false;
+
+            const orderUpdate = await orders().updateOne(
+              {
+                _id: payment.orderId,
+                paymentId: payment._id,
+                paymentProvider: 'sslcommerz',
+                paymentStatus: 'pending',
+              },
+              { $set: { paymentStatus: 'paid', updatedAt } },
+              { session }
+            );
+            return orderUpdate.matchedCount === 1;
+          },
+        };
+        const result = await work(transaction);
+        await session.commitTransaction();
+        return result;
+      } catch (error) {
+        if (session.inTransaction()) await session.abortTransaction();
+        throw error;
+      } finally {
+        await session.endSession();
+      }
+    },
+  };
+}
+
+export function createSslCommerzService(
+  dependencies: {
+    store?: SslCommerzStore;
+    ensureCustomer?: (userId: ObjectId) => Promise<Profile>;
+    getConfig?: () => SslCommerzConfig;
+    fetch?: FetchGateway;
+    now?: () => Date;
+    createTransactionId?: () => string;
+  } = {}
+) {
+  const store = dependencies.store ?? createMongoStore();
+  const ensureCustomer = dependencies.ensureCustomer ?? getCustomerProfile;
+  const getConfig = dependencies.getConfig ?? (() => readSslCommerzConfig());
+  const fetcher = dependencies.fetch ?? fetch;
+  const now = dependencies.now ?? (() => new Date());
+  const makeTransactionId = dependencies.createTransactionId ?? createTransactionId;
+
+  async function validatePayment(
+    transactionId: string,
+    validationId: string
+  ): Promise<SslCommerzValidatedTransaction> {
+    if (!transactionId.trim() || !validationId.trim()) {
+      throw new ServiceError('SSLCommerz transaction and validation IDs are required', 400);
+    }
+
+    const config = getConfig();
+    const validationUrl = new URL(SANDBOX_VALIDATION_URL);
+    validationUrl.searchParams.set('val_id', validationId);
+    validationUrl.searchParams.set('store_id', config.storeId);
+    validationUrl.searchParams.set('store_passwd', config.storePassword);
+    validationUrl.searchParams.set('v', '1');
+    validationUrl.searchParams.set('format', 'json');
+
+    const response = await fetchGateway(fetcher, validationUrl.toString(), { method: 'GET' });
+    const body: unknown = await readJsonResponse(response);
+    if (!isRecord(body)) {
+      throw new ServiceError('SSLCommerz sandbox returned an invalid validation response', 502);
+    }
+    return normalizeValidatedTransaction(
+      body as SslCommerzValidationResponse,
+      transactionId,
+      validationId
+    );
+  }
+
+  return {
+    async initiatePayment(
+      orderId: ObjectId | string,
+      userId: ObjectId
+    ): Promise<SslCommerzPaymentInitiation> {
+      const customer = await ensureCustomer(userId);
+      const id = toObjectId(orderId, 'Order ID');
+      const order = await store.findOrder(id, userId);
+      if (!order) throw new ServiceError('Order not found', 404);
+      if (order.paymentProvider !== 'sslcommerz') {
+        throw new ServiceError('Only SSLCommerz orders can be paid through this service', 409);
+      }
+      if (!['pending', 'confirmed'].includes(order.status) || order.paymentStatus !== 'pending') {
+        throw new ServiceError('Order is not eligible for payment', 409);
+      }
+      if (!isValidMoney(order.total) || order.total <= 0 || !order.paymentId || !order._id) {
+        throw new ServiceError('Order payment details are invalid', 409);
+      }
+
+      const payment = await store.findPayment(order.paymentId);
+      if (
+        !payment ||
+        payment.orderId.toHexString() !== order._id.toHexString() ||
+        !payment.userId.equals(userId) ||
+        payment.provider !== 'sslcommerz' ||
+        payment.status !== 'pending' ||
+        !amountsMatch(payment.amount, order.total) ||
+        payment.currency !== 'USD'
+      ) {
+        throw new ServiceError('Pending SSLCommerz payment was not found', 409);
+      }
+      if (payment.transactionId) {
+        throw new ServiceError('Payment initiation has already been attempted', 409);
+      }
+
+      const config = getConfig();
+      const transactionId = makeTransactionId();
+      if (!(await store.assignTransactionId(payment._id!, transactionId, now()))) {
+        throw new ServiceError('Payment changed while initiation was processing', 409);
+      }
+
+      const payload = new URLSearchParams({
+        store_id: config.storeId,
+        store_passwd: config.storePassword,
+        total_amount: payment.amount.toFixed(2),
+        currency: payment.currency,
+        tran_id: transactionId,
+        success_url: config.successUrl,
+        fail_url: config.failUrl,
+        cancel_url: config.cancelUrl,
+        ipn_url: config.ipnUrl,
+        shipping_method: 'NO',
+        product_name: 'GreenBasket order',
+        product_category: 'Grocery',
+        product_profile: 'general',
+        cus_name: customer.name,
+        cus_email: customer.email,
+        cus_add1: requireCallbackAddress(order, 'street'),
+        cus_city: requireCallbackAddress(order, 'city'),
+        cus_country: requireCallbackAddress(order, 'country'),
+        cus_phone: requireCallbackAddress(order, 'phone'),
+      });
+
+      const response = await fetchGateway(fetcher, SANDBOX_INIT_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: payload,
+      });
+      const body: unknown = await readJsonResponse(response);
+      if (!isRecord(body)) {
+        throw new ServiceError('SSLCommerz sandbox returned an invalid initiation response', 502);
+      }
+      const gatewayResponse = body as SslCommerzGatewayResponse;
+      let checkoutUrl: URL;
+      try {
+        checkoutUrl = new URL(gatewayResponse.GatewayPageURL ?? '');
+      } catch {
+        throw new ServiceError('SSLCommerz sandbox did not return a valid checkout URL', 502);
+      }
+      if (
+        gatewayResponse.status?.toUpperCase() !== 'SUCCESS' ||
+        checkoutUrl.protocol !== 'https:' ||
+        checkoutUrl.hostname !== 'sandbox.sslcommerz.com'
+      ) {
+        throw new ServiceError('SSLCommerz sandbox could not initialize the payment', 502);
+      }
+
+      return { paymentId: payment._id!, transactionId, checkoutUrl: checkoutUrl.toString() };
+    },
+
+    validatePayment,
+
+    async handleIpn(payload: {
+      tran_id?: unknown;
+      val_id?: unknown;
+    }): Promise<SslCommerzIpnResult> {
+      if (
+        typeof payload?.tran_id !== 'string' ||
+        typeof payload.val_id !== 'string' ||
+        !payload.tran_id.trim() ||
+        !payload.val_id.trim()
+      ) {
+        throw new ServiceError('SSLCommerz IPN payload is invalid', 400);
+      }
+
+      const validated = await validatePayment(payload.tran_id, payload.val_id);
+      return store.withTransaction(async (transaction) => {
+        const payment = await transaction.findPaymentByTransactionId(validated.transactionId);
+        if (!payment) throw new ServiceError('SSLCommerz payment was not found', 404);
+        if (payment.status === 'paid') {
+          return {
+            processed: false,
+            status: 'already_processed',
+            transactionId: validated.transactionId,
+          };
+        }
+        if (
+          payment.status !== 'pending' ||
+          !amountsMatch(payment.amount, validated.amount) ||
+          payment.currency !== validated.currency
+        ) {
+          throw new ServiceError('Validated transaction does not match the pending payment', 409);
+        }
+        if (!(await transaction.markPaymentPaid(payment, validated, now()))) {
+          throw new ServiceError('Payment changed while IPN was processing', 409);
+        }
+        return { processed: true, status: 'paid', transactionId: validated.transactionId };
+      });
+    },
+  };
+}
+
+export const sslCommerzService = createSslCommerzService();
