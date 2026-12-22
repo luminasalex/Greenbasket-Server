@@ -58,7 +58,7 @@ function createPayment(order: Order, overrides: Partial<Payment> = {}): Payment 
     userId: order.userId,
     storeId: order.storeId,
     amount: 15.5,
-    currency: 'USD',
+    currency: 'BDT',
     status: 'pending',
     provider: 'sslcommerz',
     createdAt: new Date('2026-12-22T00:00:00Z'),
@@ -118,7 +118,7 @@ function createFakeStore(order = createOrder(), payment = createPayment(order)) 
       ) {
         return false;
       }
-      currentPayment = { ...currentPayment, transactionId, updatedAt };
+      currentPayment = { ...currentPayment, transactionId, currency: 'BDT', updatedAt };
       return true;
     },
     async markPaymentInitiationFailed(
@@ -229,9 +229,34 @@ test('initiation uses owned pending order data and only contacts the fixed sandb
   assert.equal(body.get('store_id'), config.storeId);
   assert.equal(body.get('store_passwd'), config.storePassword);
   assert.equal(body.get('total_amount'), '15.50');
+  assert.equal(body.get('currency'), 'BDT');
   assert.equal(body.get('tran_id'), result.transactionId);
   assert.equal(body.get('cus_email'), 'customer@example.com');
   assert.equal(fake.getPayment().transactionId, result.transactionId);
+  assert.equal(fake.getPayment().currency, 'BDT');
+});
+
+test('initiation upgrades a legacy pending USD payment with no transaction to BDT', async () => {
+  const order = createOrder();
+  const legacyPayment = createPayment(order, { currency: 'USD' });
+  const fake = createFakeStore(order, legacyPayment);
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const service = createSslCommerzService({
+    store: fake.store,
+    ensureCustomer: async () => createProfile(),
+    getConfig: () => config,
+    fetch: createFetcher(
+      { status: 'SUCCESS', GatewayPageURL: 'https://sandbox.sslcommerz.com/pay/session' },
+      calls
+    ),
+    createTransactionId: () => 'GBlegacytransaction',
+  });
+
+  await service.initiatePayment(orderId, userId);
+
+  const body = new URLSearchParams(String(calls[0]?.init?.body));
+  assert.equal(body.get('currency'), 'BDT');
+  assert.equal(fake.getPayment().currency, 'BDT');
 });
 
 test('concurrent initiation permits exactly one gateway request for an order', async () => {
@@ -368,7 +393,7 @@ test('IPN validates the transaction with sandbox and applies payment and order u
         tran_id: 'GBtesttransaction',
         val_id: 'validation-id',
         amount: '15.50',
-        currency: 'USD',
+        currency: 'BDT',
         card_type: 'VISA',
       },
       calls
@@ -409,7 +434,7 @@ test('IPN rejects mismatched validation data without changing the payment', asyn
       tran_id: 'different-transaction',
       val_id: 'validation-id',
       amount: '15.50',
-      currency: 'USD',
+      currency: 'BDT',
     }),
   });
 
@@ -435,7 +460,7 @@ test('authenticated verification requires both payment ownership and the linked 
         tran_id: 'GBtesttransaction',
         val_id: 'validation-id',
         amount: '15.50',
-        currency: 'USD',
+        currency: 'BDT',
       },
       calls
     ),

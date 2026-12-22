@@ -30,7 +30,7 @@ function makePayment(overrides: Partial<Payment> = {}): Payment {
     userId: new ObjectId(),
     storeId: new ObjectId(),
     amount: 25.5,
-    currency: 'USD',
+    currency: 'BDT',
     status: 'paid',
     provider: 'sslcommerz',
     transactionId: 'txn-123',

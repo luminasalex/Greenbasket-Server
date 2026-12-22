@@ -52,7 +52,7 @@ function makePayment(order: Order): Payment {
     userId: order.userId,
     storeId: order.storeId,
     amount: order.total,
-    currency: 'USD',
+    currency: 'BDT',
     status: order.paymentStatus,
     provider: order.paymentProvider,
     createdAt: order.createdAt,

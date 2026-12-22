@@ -50,7 +50,7 @@ test('COD creates one pending unpaid payment record for the order', () => {
     userId,
     storeId,
     amount: 25.5,
-    currency: 'USD',
+    currency: 'BDT',
     status: 'pending',
     provider: 'cod',
     createdAt: now,

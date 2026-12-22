@@ -67,7 +67,7 @@ export function createPendingCodPayment(
     userId,
     storeId,
     amount,
-    currency: 'USD',
+    currency: 'BDT',
     status: 'pending',
     provider: 'cod',
     createdAt: now,
@@ -147,7 +147,7 @@ export function normalizeRefundItems(
 }
 
 /**
- * Calculate one store order using current product prices, 5% tax, and fixed $5 shipping.
+ * Calculate one store order using current product prices, 5% tax, and fixed ৳5 shipping.
  */
 export function calculateOrderPrices(
   items: readonly OrderLine[],
@@ -339,7 +339,7 @@ export async function placeOrderTransaction(
               userId,
               storeId: group.storeId,
               amount: priceCalc.total,
-              currency: 'USD',
+              currency: 'BDT',
               status: 'pending',
               provider: paymentProvider,
               createdAt: now,

@@ -41,7 +41,7 @@ function createPayment(
     userId: order.userId,
     storeId: order.storeId,
     amount: order.total,
-    currency: 'USD',
+    currency: 'BDT',
     status,
     provider: 'sslcommerz',
     createdAt: new Date('2026-12-20T00:00:00.000Z'),
@@ -149,6 +149,21 @@ test('retry creates a fresh attempt and preserves the failed payment history', a
   assert.deepEqual(fake.getPayments()[0], failedAttempt);
   assert.ok(fake.getOrder().paymentId?.equals(attempt._id!));
   assert.equal(fake.getOrder().paymentStatus, 'pending');
+});
+
+test('retry upgrades a safely retryable legacy USD payment to a new BDT attempt', async () => {
+  const failedOrder = createOrder();
+  const failedAttempt = createPayment(failedOrder, 'failed', { currency: 'USD' });
+  failedOrder.paymentId = failedAttempt._id;
+  const fake = createFakeStore(failedOrder, [failedAttempt]);
+
+  const attempt = await createService(fake.store).retryPayment(
+    failedOrder._id!,
+    failedOrder.userId
+  );
+
+  assert.equal(attempt.currency, 'BDT');
+  assert.equal(fake.getPayments()[0]?.currency, 'USD');
 });
 
 test('retry rejects an existing active attempt without creating another', async () => {

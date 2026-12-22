@@ -283,8 +283,9 @@ function createMongoStore(): SslCommerzStore {
             provider: 'sslcommerz',
             status: 'pending',
             transactionId: { $exists: false },
+            currency: { $in: ['BDT', 'USD'] },
           },
-          { $set: { transactionId, updatedAt } },
+          { $set: { transactionId, currency: 'BDT', updatedAt } },
           { session }
         );
         if (paymentUpdate.modifiedCount !== 1) {
@@ -551,7 +552,8 @@ export function createSslCommerzService(
         payment.provider !== 'sslcommerz' ||
         payment.status !== 'pending' ||
         !amountsMatch(payment.amount, order.total) ||
-        payment.currency !== 'USD'
+        (payment.currency !== 'BDT' &&
+          !(payment.currency === 'USD' && !payment.transactionId))
       ) {
         throw new ServiceError('Pending SSLCommerz payment was not found', 409);
       }
@@ -568,7 +570,7 @@ export function createSslCommerzService(
         store_id: config.storeId,
         store_passwd: config.storePassword,
         total_amount: payment.amount.toFixed(2),
-        currency: payment.currency,
+        currency: 'BDT',
         tran_id: transactionId,
         success_url: config.successUrl,
         fail_url: config.failUrl,

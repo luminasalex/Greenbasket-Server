@@ -140,7 +140,7 @@ export function createPaymentService(
             previousPayment.provider !== 'sslcommerz' ||
             previousPayment.status !== 'failed' ||
             previousPayment.amount !== order.total ||
-            previousPayment.currency !== 'USD'
+            !['BDT', 'USD'].includes(previousPayment.currency)
           ) {
             throw new ServiceError('The failed payment does not match this order', 409);
           }
@@ -170,7 +170,7 @@ export function createPaymentService(
             userId,
             storeId: order.storeId,
             amount: order.total,
-            currency: 'USD',
+            currency: 'BDT',
             status: 'pending',
             provider: 'sslcommerz',
             createdAt: timestamp,
