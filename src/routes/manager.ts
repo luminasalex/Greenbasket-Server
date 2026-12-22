@@ -6,6 +6,7 @@ import { authenticate } from '../middleware/auth.js';
 import { requireManagerApproval } from '../middleware/managerApproval.js';
 import { validate } from '../middleware/validate.js';
 import {
+  managerCategoryCatalogAddSchema,
   managerProductCreateSchema,
   managerProductIdParamsSchema,
   managerProductListQuerySchema,
@@ -23,6 +24,17 @@ router.get(
   '/categories',
   ...approvedManagerAuthorization,
   asyncHandler(managerProductsController.listCategories)
+);
+router.get(
+  '/categories/catalog',
+  ...approvedManagerAuthorization,
+  asyncHandler(managerProductsController.listCategoryCatalog)
+);
+router.post(
+  '/categories',
+  ...approvedManagerAuthorization,
+  validate({ body: managerCategoryCatalogAddSchema }),
+  asyncHandler(managerProductsController.addCategoryFromCatalog)
 );
 router.get(
   '/products',

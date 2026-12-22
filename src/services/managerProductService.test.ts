@@ -112,6 +112,30 @@ function makeFakeStore(config: {
     async listCategories(storeId) {
       return categories.filter((category) => category.storeId.equals(storeId) && category.isActive);
     },
+    async ensureCategory(storeId, template, updatedAt) {
+      const existing = categories.find(
+        (category) =>
+          category.storeId.equals(storeId) && category.slug === template.slug
+      );
+      if (existing) {
+        existing.isActive = true;
+        existing.updatedAt = updatedAt;
+        return existing;
+      }
+
+      const category: Category = {
+        _id: new ObjectId(),
+        name: template.name,
+        slug: template.slug,
+        parentId: null,
+        storeId,
+        isActive: true,
+        createdAt: updatedAt,
+        updatedAt,
+      };
+      categories.push(category);
+      return category;
+    },
     async listProducts(filter, skip, limit) {
       captured.listFilter = filter;
       captured.listSkip = skip;
@@ -234,6 +258,28 @@ test('manager category listing returns only active categories from the owned sto
   const result = await service.listCategories(manager._id!);
 
   assert.deepEqual(result.map((category) => category._id), [activeCategory._id]);
+});
+
+test('manager can add common categories only to their own store', async () => {
+  const storeId = new ObjectId();
+  const manager = makeProfile(storeId);
+  const ownedStore = makeStore(manager._id!, { _id: storeId });
+  const fake = makeFakeStore({
+    managers: [manager],
+    stores: [ownedStore],
+  });
+  const service = createManagerProductService({ store: fake.store, now: () => now });
+
+  const first = await service.addCategoryFromCatalog(manager._id!, 'fresh-produce');
+  const repeated = await service.addCategoryFromCatalog(manager._id!, 'fresh-produce');
+
+  assert.ok(first._id?.equals(repeated._id!));
+  assert.ok(first.storeId.equals(storeId));
+  assert.equal(first.name, 'Fresh Produce');
+  await assert.rejects(
+    service.addCategoryFromCatalog(manager._id!, 'unlisted-category'),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 400
+  );
 });
 
 test('manager product APIs reject unapproved, inactive, or non-owning managers', async () => {

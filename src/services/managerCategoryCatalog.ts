@@ -1,0 +1,31 @@
+export const MANAGER_CATEGORY_CATALOG = [
+  { slug: 'baby-kids', name: 'Baby & Kids' },
+  { slug: 'bakery', name: 'Bakery' },
+  { slug: 'beauty-skincare', name: 'Beauty & Skincare' },
+  { slug: 'beverages', name: 'Beverages' },
+  { slug: 'breakfast-cereals', name: 'Breakfast Foods & Cereals' },
+  { slug: 'canned-packaged-foods', name: 'Canned & Packaged Foods' },
+  { slug: 'clothing-accessories', name: 'Clothing & Accessories' },
+  { slug: 'dairy-eggs-alternatives', name: 'Dairy, Eggs & Alternatives' },
+  { slug: 'electronics', name: 'Electronics' },
+  { slug: 'frozen-foods', name: 'Frozen Foods' },
+  { slug: 'fresh-produce', name: 'Fresh Produce' },
+  { slug: 'health-wellness', name: 'Health & Wellness' },
+  { slug: 'home-kitchen', name: 'Home & Kitchen' },
+  { slug: 'household-cleaning', name: 'Household & Cleaning' },
+  { slug: 'meat-poultry', name: 'Meat & Poultry' },
+  { slug: 'office-stationery', name: 'Office & Stationery' },
+  { slug: 'oils-condiments', name: 'Oils & Condiments' },
+  { slug: 'pantry-staples', name: 'Pantry Staples' },
+  { slug: 'personal-care', name: 'Personal Care' },
+  { slug: 'pet-supplies', name: 'Pet Supplies' },
+  { slug: 'rice-pasta-grains', name: 'Rice, Pasta & Grains' },
+  { slug: 'seafood', name: 'Seafood' },
+  { slug: 'snacks-sweets', name: 'Snacks & Sweets' },
+  { slug: 'spices-seasonings', name: 'Spices & Seasonings' },
+  { slug: 'sports-outdoors', name: 'Sports & Outdoors' },
+  { slug: 'toys-games', name: 'Toys & Games' },
+] as const;
+
+export type ManagerCategoryTemplate =
+  (typeof MANAGER_CATEGORY_CATALOG)[number];

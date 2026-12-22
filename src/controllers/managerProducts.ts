@@ -12,6 +12,7 @@ import {
   managerProductIdParamsSchema,
   managerProductListQuerySchema,
   managerProductUpdateSchema,
+  managerCategoryCatalogAddSchema,
   managerStockAdjustmentSchema,
 } from '../validators/schemas.js';
 
@@ -30,7 +31,9 @@ function sessionManagerId(req: Request): ObjectId {
 
 export function createManagerProductsController(services: Partial<ManagerProductService> = {}) {
   const {
+    addCategoryFromCatalog = managerProductService.addCategoryFromCatalog,
     listCategories = managerProductService.listCategories,
+    listCategoryCatalog = managerProductService.listCategoryCatalog,
     listProducts = managerProductService.listProducts,
     createProduct = managerProductService.createProduct,
     updateProduct = managerProductService.updateProduct,
@@ -42,6 +45,17 @@ export function createManagerProductsController(services: Partial<ManagerProduct
     listCategories: async (req: Request, res: Response): Promise<Response> => {
       const result = await listCategories(sessionManagerId(req));
       return sendSuccess(res, result, 'Store categories retrieved');
+    },
+
+    listCategoryCatalog: async (req: Request, res: Response): Promise<Response> => {
+      const result = await listCategoryCatalog(sessionManagerId(req));
+      return sendSuccess(res, result, 'Common category catalog retrieved');
+    },
+
+    addCategoryFromCatalog: async (req: Request, res: Response): Promise<Response> => {
+      const { slug } = managerCategoryCatalogAddSchema.parse(req.body);
+      const category = await addCategoryFromCatalog(sessionManagerId(req), slug);
+      return sendSuccess(res, category, 'Category added to store', 201);
     },
 
     list: async (req: Request, res: Response): Promise<Response> => {

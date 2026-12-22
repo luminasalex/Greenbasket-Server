@@ -12,12 +12,21 @@ import {
 } from '../validators/schemas.js';
 import { ServiceError } from './serviceError.js';
 import { toObjectId } from './serviceValidation.js';
+import {
+  MANAGER_CATEGORY_CATALOG,
+  ManagerCategoryTemplate,
+} from './managerCategoryCatalog.js';
 
 export interface ManagerProductDataStore {
   findManagerById(id: ObjectId): Promise<Profile | null>;
   findOwnedActiveStore(storeId: ObjectId, ownerId: ObjectId): Promise<Store | null>;
   findCategoryById(id: ObjectId): Promise<Category | null>;
   listCategories(storeId: ObjectId): Promise<Category[]>;
+  ensureCategory(
+    storeId: ObjectId,
+    template: ManagerCategoryTemplate,
+    now: Date
+  ): Promise<Category>;
   listProducts(filter: Filter<Product>, skip: number, limit: number): Promise<Product[]>;
   countProducts(filter: Filter<Product>): Promise<number>;
   createProduct(product: Omit<Product, '_id'>): Promise<Product>;
@@ -45,6 +54,40 @@ function createDefaultStore(): ManagerProductDataStore {
     findCategoryById: (id) => categories().findOne({ _id: id }),
     listCategories: (storeId) =>
       categories().find({ storeId, isActive: true }).sort({ name: 1 }).toArray(),
+    async ensureCategory(storeId, template, now) {
+      const filter = { storeId, slug: template.slug };
+      try {
+        await categories().updateOne(
+          filter,
+          {
+            $set: { isActive: true, updatedAt: now },
+            $setOnInsert: {
+              name: template.name,
+              slug: template.slug,
+              parentId: null,
+              storeId,
+              createdAt: now,
+            },
+          },
+          { upsert: true }
+        );
+      } catch (error) {
+        if (
+          error === null ||
+          typeof error !== 'object' ||
+          !('code' in error) ||
+          error.code !== 11000
+        ) {
+          throw error;
+        }
+      }
+
+      const category = await categories().findOne(filter);
+      if (!category) {
+        throw new ServiceError('Category could not be added to this store', 500);
+      }
+      return category;
+    },
     listProducts: (filter, skip, limit) =>
       products().find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).toArray(),
     countProducts: (filter) => products().countDocuments(filter),
@@ -156,6 +199,23 @@ export function createManagerProductService(
     async listCategories(managerProfileId: ObjectId | string): Promise<Category[]> {
       const ownedStore = await requireOwnedStore(managerProfileId);
       return store.listCategories(ownedStore._id!);
+    },
+
+    async listCategoryCatalog(managerProfileId: ObjectId | string) {
+      await requireOwnedStore(managerProfileId);
+      return MANAGER_CATEGORY_CATALOG;
+    },
+
+    async addCategoryFromCatalog(
+      managerProfileId: ObjectId | string,
+      slug: string
+    ): Promise<Category> {
+      const template = MANAGER_CATEGORY_CATALOG.find((item) => item.slug === slug);
+      if (!template) {
+        throw new ServiceError('Category is not available in the common catalog', 400);
+      }
+      const ownedStore = await requireOwnedStore(managerProfileId);
+      return store.ensureCategory(ownedStore._id!, template, now());
     },
 
     async listProducts(

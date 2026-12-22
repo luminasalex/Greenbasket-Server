@@ -282,6 +282,17 @@ export const managerProductCreateSchema = productFieldsSchema
   });
 export type ManagerProductCreateInput = z.infer<typeof managerProductCreateSchema>;
 
+export const managerCategoryCatalogAddSchema = z
+  .object({
+    slug: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  })
+  .strict();
+
 export const managerProductUpdateSchema = productFieldsSchema
   .omit({ storeId: true, stock: true })
   .extend({ images: z.array(ImageUrlSchema).optional() })
