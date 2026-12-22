@@ -9,7 +9,7 @@ import {
 import { ServiceError } from './serviceError.js';
 
 const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
-const DEFAULT_MODEL = 'gemini-2.0-flash';
+const DEFAULT_MODEL = 'gemini-3.8-flash';
 const DEFAULT_TIMEOUT_MS = 20_000;
 const MAX_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_TOKENS = 1_024;
@@ -98,7 +98,7 @@ function readConfig(env: NodeJS.ProcessEnv): GeminiConfig {
     throw new ServiceError('Gemini service is not configured', 503);
   }
 
-  const model = env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const model = env.GEMINI_MODEL?.trim() || env.GEMINI_AI_MODEL?.trim() || DEFAULT_MODEL;
   if (!/^[a-zA-Z0-9._-]+$/.test(model)) {
     throw new ServiceError('Gemini model configuration is invalid', 503);
   }
@@ -178,6 +178,9 @@ export function createGeminiService(
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) {
         throw new ServiceError('Gemini service configuration is invalid', 503);
+      }
+      if (response.status === 404) {
+        throw new ServiceError('Configured Gemini model is not available', 503);
       }
       if (response.status === 429) {
         throw new ServiceError('Gemini service is temporarily rate limited', 503);
