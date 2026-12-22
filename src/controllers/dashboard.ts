@@ -23,6 +23,9 @@ function sessionProfileId(req: Request): ObjectId {
   if (!profile || !profile._id) {
     throw new ServiceError('Authenticated profile is missing', 401);
   }
+  if (!profile.isActive) {
+    throw new ServiceError('Active profile required', 403);
+  }
   return profile._id;
 }
 

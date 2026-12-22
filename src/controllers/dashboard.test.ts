@@ -43,7 +43,8 @@ function mockResponse(): MockResponse {
 }
 
 function makeRequest(
-  profile: { _id: ObjectId; role: 'admin' | 'store_manager' | 'customer' } | undefined,
+  profile:
+    { _id: ObjectId; role: 'admin' | 'store_manager' | 'customer'; isActive: boolean } | undefined,
   query: Record<string, string> = {}
 ): Request {
   return {
@@ -136,7 +137,7 @@ test('admin dashboard handlers use the session admin profile ID', async () => {
     ) as unknown as typeof getPaymentTransactionSummary,
   });
 
-  const req = makeRequest({ _id: adminId, role: 'admin' });
+  const req = makeRequest({ _id: adminId, role: 'admin', isActive: true });
   const statsRes = mockResponse();
   const usersRes = mockResponse();
   const paymentsRes = mockResponse();
@@ -208,7 +209,7 @@ test('store manager dashboard handlers pass session manager ID and salesDays/low
   const statsRes = mockResponse();
   await controller.getManagerStats(
     makeRequest(
-      { _id: managerId, role: 'store_manager' },
+      { _id: managerId, role: 'store_manager', isActive: true },
       { lowStockThreshold: '5', salesDays: '14' }
     ),
     statsRes as unknown as Response
@@ -218,7 +219,7 @@ test('store manager dashboard handlers pass session manager ID and salesDays/low
 
   const salesRes = mockResponse();
   await controller.getManagerSales(
-    makeRequest({ _id: managerId, role: 'store_manager' }, { salesDays: '7' }),
+    makeRequest({ _id: managerId, role: 'store_manager', isActive: true }, { salesDays: '7' }),
     salesRes as unknown as Response
   );
   const salesData = (salesRes.body as { data: Record<string, unknown> }).data;
@@ -229,7 +230,7 @@ test('store manager dashboard handlers pass session manager ID and salesDays/low
 
   const paymentsRes = mockResponse();
   await controller.getManagerPayments(
-    makeRequest({ _id: managerId, role: 'store_manager' }),
+    makeRequest({ _id: managerId, role: 'store_manager', isActive: true }),
     paymentsRes as unknown as Response
   );
   assert.equal(paymentsRes.statusCode, 200);
@@ -252,7 +253,7 @@ test('customer overview and orders handlers summarize and paginate only session 
 
   const overviewRes = mockResponse();
   await controller.getCustomerOverview(
-    makeRequest({ _id: customerId, role: 'customer' }, { page: '1', limit: '2' }),
+    makeRequest({ _id: customerId, role: 'customer', isActive: true }, { page: '1', limit: '2' }),
     overviewRes as unknown as Response
   );
   assert.equal(overviewRes.statusCode, 200);
@@ -278,7 +279,7 @@ test('customer overview and orders handlers summarize and paginate only session 
 
   const ordersRes = mockResponse();
   await controller.getCustomerOrders(
-    makeRequest({ _id: customerId, role: 'customer' }, { page: '2', limit: '2' }),
+    makeRequest({ _id: customerId, role: 'customer', isActive: true }, { page: '2', limit: '2' }),
     ordersRes as unknown as Response
   );
   const ordersData = (ordersRes.body as { data: { orders: Order[]; page: number } }).data;
@@ -293,6 +294,23 @@ test('missing session profile fails with 401 ServiceError', async () => {
     controller.getAdminStats(makeRequest(undefined), mockResponse() as unknown as Response),
     (err: unknown) => err instanceof ServiceError && err.statusCode === 401
   );
+});
+
+test('inactive dashboard profiles are rejected before dashboard data is fetched', async () => {
+  const customerId = new ObjectId();
+  const fetchOrders = mock.fn(async () => [] as Order[]);
+  const controller = createDashboardController({
+    getOrdersByUser: fetchOrders as unknown as typeof getOrdersByUser,
+  });
+
+  await assert.rejects(
+    controller.getCustomerOverview(
+      makeRequest({ _id: customerId, role: 'customer', isActive: false }),
+      mockResponse() as unknown as Response
+    ),
+    (err: unknown) => err instanceof ServiceError && err.statusCode === 403
+  );
+  assert.equal(fetchOrders.mock.callCount(), 0);
 });
 
 test('dashboard query schemas reject invalid bounds', () => {
