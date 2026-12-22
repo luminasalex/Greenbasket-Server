@@ -6,6 +6,10 @@ import { requireCustomer } from '../middleware/customerOnly.js';
 import { paymentsController } from '../controllers/payments.js';
 import { adminAuthorization } from './admin.js';
 import {
+  paymentAttemptLimiter,
+  paymentVerificationLimiter,
+} from '../middleware/paymentRateLimit.js';
+import {
   orderParamsSchema,
   paymentSchema,
   sslCommerzInitiationSchema,
@@ -19,12 +23,14 @@ router.use(express.json(), express.urlencoded({ extended: false }));
 router.post(
   '/initiate',
   ...requireCustomer,
+  paymentAttemptLimiter,
   validate({ body: sslCommerzInitiationSchema }),
   asyncHandler(paymentsController.initiate)
 );
 router.post(
   '/verify',
   ...requireCustomer,
+  paymentVerificationLimiter,
   validate({ body: sslCommerzVerificationSchema }),
   asyncHandler(paymentsController.verify)
 );
@@ -38,6 +44,7 @@ router.post('/ipn', asyncHandler(paymentsController.ipn));
 router.post(
   '/orders/:id/retry',
   ...requireCustomer,
+  paymentAttemptLimiter,
   validate({ params: orderParamsSchema }),
   asyncHandler(paymentsController.retry)
 );
