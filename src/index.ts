@@ -1,8 +1,7 @@
-import express from 'express';
 import { createServer } from 'http';
 import { connectToDatabase, closeDatabase, verifyConnection, getDatabase } from './config/db.js';
 import { validateProductionEnvironment } from './config/productionEnvironment.js';
-import { app } from './app.js';
+import { createApp } from './app.js';
 import { createAuth, setAuthInstance, toNodeHandler } from './auth/better-auth.js';
 
 const PORT = Number(process.env.PORT) || 4000;
@@ -25,14 +24,8 @@ async function start() {
     const authInstance = createAuth(getDatabase());
     setAuthInstance(authInstance);
 
+    const app = createApp(toNodeHandler(authInstance));
     const server = createServer(app);
-
-    // Better Auth handler must be mounted BEFORE express.json()
-    app.use('/api/auth', toNodeHandler(authInstance));
-
-    // Body parsing comes AFTER Better Auth handler
-    app.use(express.json());
-    app.use(express.urlencoded({ extended: true }));
 
     server.on('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'EADDRINUSE') {

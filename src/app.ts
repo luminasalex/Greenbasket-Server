@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { type RequestHandler } from 'express';
 import mongoSanitize from 'express-mongo-sanitize';
 import { securityMiddleware } from './middleware/security.js';
 import { corsMiddleware } from './middleware/cors.js';
@@ -19,61 +19,67 @@ import adminRoutes from './routes/admin.js';
 import managerRoutes from './routes/manager.js';
 import aiRoutes from './routes/ai.js';
 
-export const app = express();
+export function createApp(authHandler: RequestHandler) {
+  const app = express();
 
-// Security middleware
-app.use(securityMiddleware());
-app.use(corsMiddleware);
-app.use(mongoSanitize());
+  // Security middleware
+  app.use(securityMiddleware());
+  app.use(corsMiddleware);
 
-// Note: express.json() and express.urlencoded() are registered in src/index.ts
-// AFTER the Better Auth handler is mounted (required by Better Auth).
+  // Logging
+  app.use(requestLogger);
 
-// Logging
-app.use(requestLogger);
+  // Health check
+  app.get('/', (_req, res) => {
+    res.json({ success: true, message: 'GreenBasket server is running' });
+  });
 
-// Health check
-app.get('/', (_req, res) => {
-  res.json({ success: true, message: 'GreenBasket server is running' });
-});
-
-app.get('/api/health', async (_req, res) => {
-  const databaseConnected = isDatabaseConnected();
-  try {
-    if (databaseConnected) {
-      await verifyConnection();
+  app.get('/api/health', async (_req, res) => {
+    const databaseConnected = isDatabaseConnected();
+    try {
+      if (databaseConnected) {
+        await verifyConnection();
+      }
+      res.json({
+        success: true,
+        message: 'Server and database are healthy',
+        database: 'connected',
+      });
+    } catch (error) {
+      res.status(503).json({
+        success: false,
+        message: 'Database connection failed',
+        database: 'disconnected',
+        ...(process.env.NODE_ENV === 'development' && {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      });
     }
-    res.json({
-      success: true,
-      message: 'Server and database are healthy',
-      database: 'connected',
-    });
-  } catch (error) {
-    res.status(503).json({
-      success: false,
-      message: 'Database connection failed',
-      database: 'disconnected',
-      ...(process.env.NODE_ENV === 'development' && {
-        error: error instanceof Error ? error.message : String(error),
-      }),
-    });
-  }
-});
+  });
 
-// API routes
-app.use('/api/stores', storesRoutes);
-app.use('/api/categories', categoriesRoutes);
-app.use('/api/products', productsRoutes);
-app.use('/api/carts', cartsRoutes);
-app.use('/api/orders', ordersRoutes);
-app.use('/api/payments', paymentsRoutes);
-app.use('/api/addresses', addressesRoutes);
-app.use('/api/checkout', checkoutRoutes);
-app.use('/api/customer', customerRoutes);
-app.use('/api/dashboard', dashboardRoutes);
-app.use('/api/admin', adminRoutes);
-app.use('/api/manager', managerRoutes);
-app.use('/api/ai', aiRoutes);
+  // Better Auth must receive the untouched body before the application parsers.
+  app.use('/api/auth', authHandler);
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: true }));
+  app.use(mongoSanitize());
 
-// Centralized error handler
-app.use(errorHandler);
+  // API routes
+  app.use('/api/stores', storesRoutes);
+  app.use('/api/categories', categoriesRoutes);
+  app.use('/api/products', productsRoutes);
+  app.use('/api/carts', cartsRoutes);
+  app.use('/api/orders', ordersRoutes);
+  app.use('/api/payments', paymentsRoutes);
+  app.use('/api/addresses', addressesRoutes);
+  app.use('/api/checkout', checkoutRoutes);
+  app.use('/api/customer', customerRoutes);
+  app.use('/api/dashboard', dashboardRoutes);
+  app.use('/api/admin', adminRoutes);
+  app.use('/api/manager', managerRoutes);
+  app.use('/api/ai', aiRoutes);
+
+  // Centralized error handler
+  app.use(errorHandler);
+
+  return app;
+}
