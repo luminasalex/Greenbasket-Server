@@ -143,7 +143,8 @@ test('manager product routes require authentication and manager approval', () =>
         stack: route.stack,
         method: Object.keys(methods)[0],
       };
-    });
+    })
+    .filter(({ path }) => String(path).startsWith('/products'));
 
   assert.deepEqual(
     registered.map(({ method, path }) => `${method} ${path}`),

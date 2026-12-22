@@ -295,6 +295,51 @@ export const managerProductListQuerySchema = z
   });
 export type ManagerProductListQuery = z.infer<typeof managerProductListQuerySchema>;
 
+export const managerOrderListQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).max(1_000_000).optional().default(1),
+    limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+    orderId: ObjectIdSchema.optional(),
+    status: z
+      .enum([
+        'pending',
+        'confirmed',
+        'processing',
+        'ready_for_delivery',
+        'out_for_delivery',
+        'delivered',
+        'cancelled',
+      ] as const)
+      .optional(),
+    paymentStatus: z.enum(['pending', 'paid', 'failed', 'refunded'] as const).optional(),
+    paymentProvider: z.enum(['sslcommerz', 'cod'] as const).optional(),
+  })
+  .strict()
+  .superRefine((query, context) => {
+    if ((query.page - 1) * query.limit > 1_000_000) {
+      context.addIssue({
+        code: 'custom',
+        path: ['page'],
+        message: 'Page is too large',
+      });
+    }
+  });
+export type ManagerOrderListQuery = z.infer<typeof managerOrderListQuerySchema>;
+
+export const managerOrderStatusBodySchema = z
+  .object({
+    status: z.enum([
+      'confirmed',
+      'processing',
+      'ready_for_delivery',
+      'out_for_delivery',
+      'delivered',
+      'cancelled',
+    ] as const),
+  })
+  .strict();
+export type ManagerOrderStatusInput = z.infer<typeof managerOrderStatusBodySchema>;
+
 // ---------------------------------------------------------------------------
 // Cart / CartItem
 // ---------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { managerOrdersController } from '../controllers/managerOrders.js';
 import { managerProductsController } from '../controllers/managerProducts.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { authenticate } from '../middleware/auth.js';
@@ -9,6 +10,9 @@ import {
   managerProductIdParamsSchema,
   managerProductListQuerySchema,
   managerProductUpdateSchema,
+  managerOrderListQuerySchema,
+  managerOrderStatusBodySchema,
+  orderParamsSchema,
   managerStockAdjustmentSchema,
 } from '../validators/schemas.js';
 
@@ -44,6 +48,25 @@ router.patch(
   ...approvedManagerAuthorization,
   validate({ params: managerProductIdParamsSchema, body: managerStockAdjustmentSchema }),
   asyncHandler(managerProductsController.adjustStock)
+);
+
+router.get(
+  '/orders',
+  ...approvedManagerAuthorization,
+  validate({ query: managerOrderListQuerySchema }),
+  asyncHandler(managerOrdersController.list)
+);
+router.get(
+  '/orders/:id',
+  ...approvedManagerAuthorization,
+  validate({ params: orderParamsSchema }),
+  asyncHandler(managerOrdersController.get)
+);
+router.patch(
+  '/orders/:id/status',
+  ...approvedManagerAuthorization,
+  validate({ params: orderParamsSchema, body: managerOrderStatusBodySchema }),
+  asyncHandler(managerOrdersController.updateStatus)
 );
 
 export default router;

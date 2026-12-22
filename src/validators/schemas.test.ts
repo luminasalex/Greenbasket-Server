@@ -23,6 +23,8 @@ import {
   managerProductListQuerySchema,
   managerProductIdParamsSchema,
   managerStockAdjustmentSchema,
+  managerOrderListQuerySchema,
+  managerOrderStatusBodySchema,
 } from './schemas.js';
 
 function isValid(
@@ -339,6 +341,38 @@ test('manager product queries and stock adjustments validate bounds and filters'
   assert.equal(
     isValid(managerStockAdjustmentSchema, {
       adjustment: 1,
+      storeId: '000000000000000000000001',
+    }),
+    false
+  );
+});
+
+test('manager order filters validate pagination and never accept a client store ID', () => {
+  const parsed = managerOrderListQuerySchema.parse({
+    page: '2',
+    limit: '10',
+    orderId: '000000000000000000000001',
+    status: 'processing',
+    paymentStatus: 'pending',
+    paymentProvider: 'cod',
+  });
+  assert.equal(parsed.page, 2);
+  assert.equal(parsed.status, 'processing');
+  assert.equal(parsed.paymentProvider, 'cod');
+  assert.equal(isValid(managerOrderListQuerySchema, { limit: '101' }), false);
+  assert.equal(isValid(managerOrderListQuerySchema, { status: 'unknown' }), false);
+  assert.equal(
+    isValid(managerOrderListQuerySchema, { storeId: '000000000000000000000001' }),
+    false
+  );
+  assert.equal(isValid(managerOrderListQuerySchema, { orderId: 'not-an-object-id' }), false);
+
+  assert.equal(isValid(managerOrderStatusBodySchema, { status: 'confirmed' }), true);
+  assert.equal(isValid(managerOrderStatusBodySchema, { status: 'cancelled' }), true);
+  assert.equal(isValid(managerOrderStatusBodySchema, { status: 'pending' }), false);
+  assert.equal(
+    isValid(managerOrderStatusBodySchema, {
+      status: 'delivered',
       storeId: '000000000000000000000001',
     }),
     false
