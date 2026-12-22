@@ -469,6 +469,19 @@ export const paymentSchema = z.object({
   gatewayResponse: z.record(z.string(), z.unknown()).optional(),
 });
 
+export const sslCommerzInitiationSchema = z
+  .object({
+    orderId: ObjectIdSchema,
+  })
+  .strict();
+
+export const sslCommerzVerificationSchema = z
+  .object({
+    transactionId: z.string().trim().min(1).max(128),
+    validationId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
 export type PaymentInput = z.infer<typeof paymentSchema>;
 
 // ---------------------------------------------------------------------------

@@ -93,6 +93,18 @@ function createFakeStore(order = createOrder(), payment = createPayment()) {
     async findPayment(id) {
       return id.equals(currentPayment._id!) ? currentPayment : null;
     },
+    async findPaymentByTransactionId(transactionId) {
+      return currentPayment.transactionId === transactionId ? currentPayment : null;
+    },
+    async findOrderForPayment(payment, ownerId) {
+      return (
+        payment._id?.equals(currentOrder.paymentId!) &&
+        payment.orderId.equals(currentOrder._id!) &&
+        ownerId.equals(currentOrder.userId)
+      )
+        ? currentOrder
+        : null;
+    },
     async assignTransactionId(id, transactionId, updatedAt) {
       if (
         !id.equals(currentPayment._id!) ||
@@ -311,4 +323,40 @@ test('IPN rejects mismatched validation data without changing the payment', asyn
   );
   assert.equal(fake.getPayment().status, 'pending');
   assert.equal(fake.getOrder().paymentStatus, 'pending');
+});
+
+test('authenticated verification requires both payment ownership and the linked customer order', async () => {
+  const fake = createFakeStore(
+    createOrder(),
+    createPayment({ transactionId: 'GBtesttransaction' })
+  );
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const service = createSslCommerzService({
+    store: fake.store,
+    ensureCustomer: async () => createProfile(),
+    getConfig: () => config,
+    fetch: createFetcher(
+      {
+        status: 'VALID',
+        tran_id: 'GBtesttransaction',
+        val_id: 'validation-id',
+        amount: '15.50',
+        currency: 'USD',
+      },
+      calls
+    ),
+  });
+
+  await assert.rejects(
+    service.verifyPayment('GBtesttransaction', 'validation-id', new ObjectId()),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 404
+  );
+  assert.equal(calls.length, 0);
+
+  fake.getOrder().paymentId = new ObjectId();
+  await assert.rejects(
+    service.verifyPayment('GBtesttransaction', 'validation-id', userId),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 404
+  );
+  assert.equal(calls.length, 0);
 });

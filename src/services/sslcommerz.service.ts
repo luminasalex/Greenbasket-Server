@@ -73,6 +73,8 @@ export interface SslCommerzTransaction {
 export interface SslCommerzStore {
   findOrder(orderId: ObjectId, userId: ObjectId): Promise<Order | null>;
   findPayment(paymentId: ObjectId): Promise<Payment | null>;
+  findPaymentByTransactionId(transactionId: string): Promise<Payment | null>;
+  findOrderForPayment(payment: Payment, userId: ObjectId): Promise<Order | null>;
   assignTransactionId(
     paymentId: ObjectId,
     transactionId: string,
@@ -217,6 +219,18 @@ function createMongoStore(): SslCommerzStore {
     },
     async findPayment(paymentId) {
       return payments().findOne({ _id: paymentId });
+    },
+    async findPaymentByTransactionId(transactionId) {
+      return payments().findOne({ transactionId, provider: 'sslcommerz' });
+    },
+    async findOrderForPayment(payment, userId) {
+      if (!payment._id) return null;
+      return orders().findOne({
+        _id: payment.orderId,
+        paymentId: payment._id,
+        userId,
+        paymentProvider: 'sslcommerz',
+      });
     },
     async assignTransactionId(paymentId, transactionId, updatedAt) {
       const result = await payments().updateOne(
@@ -395,6 +409,44 @@ export function createSslCommerzService(
     );
   }
 
+  async function handleIpn(payload: {
+    tran_id?: unknown;
+    val_id?: unknown;
+  }): Promise<SslCommerzIpnResult> {
+    if (
+      typeof payload?.tran_id !== 'string' ||
+      typeof payload.val_id !== 'string' ||
+      !payload.tran_id.trim() ||
+      !payload.val_id.trim()
+    ) {
+      throw new ServiceError('SSLCommerz IPN payload is invalid', 400);
+    }
+
+    const validated = await validatePayment(payload.tran_id, payload.val_id);
+    return store.withTransaction(async (transaction) => {
+      const payment = await transaction.findPaymentByTransactionId(validated.transactionId);
+      if (!payment) throw new ServiceError('SSLCommerz payment was not found', 404);
+      if (payment.status === 'paid') {
+        return {
+          processed: false,
+          status: 'already_processed',
+          transactionId: validated.transactionId,
+        };
+      }
+      if (
+        payment.status !== 'pending' ||
+        !amountsMatch(payment.amount, validated.amount) ||
+        payment.currency !== validated.currency
+      ) {
+        throw new ServiceError('Validated transaction does not match the pending payment', 409);
+      }
+      if (!(await transaction.markPaymentPaid(payment, validated, now()))) {
+        throw new ServiceError('Payment changed while IPN was processing', 409);
+      }
+      return { processed: true, status: 'paid', transactionId: validated.transactionId };
+    });
+  }
+
   return {
     async initiatePayment(
       orderId: ObjectId | string,
@@ -492,43 +544,27 @@ export function createSslCommerzService(
 
     validatePayment,
 
-    async handleIpn(payload: {
-      tran_id?: unknown;
-      val_id?: unknown;
-    }): Promise<SslCommerzIpnResult> {
-      if (
-        typeof payload?.tran_id !== 'string' ||
-        typeof payload.val_id !== 'string' ||
-        !payload.tran_id.trim() ||
-        !payload.val_id.trim()
-      ) {
-        throw new ServiceError('SSLCommerz IPN payload is invalid', 400);
+    async verifyPayment(
+      transactionId: string,
+      validationId: string,
+      userId: ObjectId
+    ): Promise<SslCommerzIpnResult> {
+      if (!transactionId.trim() || !validationId.trim()) {
+        throw new ServiceError('SSLCommerz transaction and validation IDs are required', 400);
       }
-
-      const validated = await validatePayment(payload.tran_id, payload.val_id);
-      return store.withTransaction(async (transaction) => {
-        const payment = await transaction.findPaymentByTransactionId(validated.transactionId);
-        if (!payment) throw new ServiceError('SSLCommerz payment was not found', 404);
-        if (payment.status === 'paid') {
-          return {
-            processed: false,
-            status: 'already_processed',
-            transactionId: validated.transactionId,
-          };
-        }
-        if (
-          payment.status !== 'pending' ||
-          !amountsMatch(payment.amount, validated.amount) ||
-          payment.currency !== validated.currency
-        ) {
-          throw new ServiceError('Validated transaction does not match the pending payment', 409);
-        }
-        if (!(await transaction.markPaymentPaid(payment, validated, now()))) {
-          throw new ServiceError('Payment changed while IPN was processing', 409);
-        }
-        return { processed: true, status: 'paid', transactionId: validated.transactionId };
-      });
+      const payment = await store.findPaymentByTransactionId(transactionId);
+      if (
+        !payment ||
+        !payment.userId.equals(userId) ||
+        payment.provider !== 'sslcommerz' ||
+        !(await store.findOrderForPayment(payment, userId))
+      ) {
+        throw new ServiceError('Payment not found', 404);
+      }
+      return handleIpn({ tran_id: transactionId, val_id: validationId });
     },
+
+    handleIpn,
   };
 }
 
