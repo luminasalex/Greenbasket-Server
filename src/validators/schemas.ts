@@ -11,6 +11,11 @@ export const ObjectIdSchema = z
     message: 'Invalid ObjectId format',
   });
 
+const BooleanQuerySchema = z.union([
+  z.boolean(),
+  z.enum(['true', 'false']).transform((value) => value === 'true'),
+]);
+
 function isHttpImageUrl(value: string): boolean {
   if (value !== value.trim() || !/^https?:\/\//i.test(value)) return false;
 
@@ -119,34 +124,56 @@ export type CategoryInput = z.infer<typeof categorySchema>;
 // Product
 // ---------------------------------------------------------------------------
 
-export const productSchema = z
-  .object({
-    name: z.string({ error: 'Name is required' }).min(1, 'Name must not be empty'),
-    slug: z.string({ error: 'Slug is required' }).min(1, 'Slug must not be empty'),
-    description: z.string().optional(),
-    price: MoneySchema,
-    comparePrice: MoneySchema.optional(),
-    discountPrice: MoneySchema.optional(),
-    stock: z
-      .number({ error: 'Stock is required' })
-      .int('Stock must be an integer')
-      .min(0, 'Stock must be non-negative')
-      .max(Number.MAX_SAFE_INTEGER, 'Stock exceeds the supported integer range'),
-    sku: z.string().optional(),
-    unit: z.enum(['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'] as const, {
-      error: 'Unit is required',
-    }),
-    categoryId: ObjectIdSchema.optional(),
-    storeId: ObjectIdSchema,
-    images: z.array(ImageUrlSchema).default([]),
-    isActive: z.boolean({ error: 'isActive is required' }),
-    isFeatured: z.boolean({ error: 'isFeatured is required' }),
-    weight: z
-      .number()
-      .min(0, 'Weight must be non-negative')
-      .finite('Weight must be a finite number')
-      .optional(),
-  })
+const productFieldsSchema = z.object({
+  name: z.string({ error: 'Name is required' }).min(1, 'Name must not be empty'),
+  slug: z.string({ error: 'Slug is required' }).min(1, 'Slug must not be empty'),
+  description: z.string().optional(),
+  price: MoneySchema,
+  comparePrice: MoneySchema.optional(),
+  discountPrice: MoneySchema.optional(),
+  stock: z
+    .number({ error: 'Stock is required' })
+    .int('Stock must be an integer')
+    .min(0, 'Stock must be non-negative')
+    .max(Number.MAX_SAFE_INTEGER, 'Stock exceeds the supported integer range'),
+  sku: z.string().optional(),
+  unit: z.enum(['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'] as const, {
+    error: 'Unit is required',
+  }),
+  categoryId: ObjectIdSchema.optional(),
+  storeId: ObjectIdSchema,
+  images: z.array(ImageUrlSchema).default([]),
+  isActive: z.boolean({ error: 'isActive is required' }),
+  isFeatured: z.boolean({ error: 'isFeatured is required' }),
+  weight: z
+    .number()
+    .min(0, 'Weight must be non-negative')
+    .finite('Weight must be a finite number')
+    .optional(),
+});
+
+export const productSchema = productFieldsSchema.superRefine((product, context) => {
+  if (product.discountPrice !== undefined && product.discountPrice > product.price) {
+    context.addIssue({
+      code: 'custom',
+      path: ['discountPrice'],
+      message: 'discountPrice must not exceed price',
+    });
+  }
+  if (product.comparePrice !== undefined && product.comparePrice < product.price) {
+    context.addIssue({
+      code: 'custom',
+      path: ['comparePrice'],
+      message: 'comparePrice must not be less than price',
+    });
+  }
+});
+
+export type ProductInput = z.infer<typeof productSchema>;
+
+export const managerProductCreateSchema = productFieldsSchema
+  .omit({ storeId: true })
+  .strict()
   .superRefine((product, context) => {
     if (product.discountPrice !== undefined && product.discountPrice > product.price) {
       context.addIssue({
@@ -163,8 +190,110 @@ export const productSchema = z
       });
     }
   });
+export type ManagerProductCreateInput = z.infer<typeof managerProductCreateSchema>;
 
-export type ProductInput = z.infer<typeof productSchema>;
+export const managerProductUpdateSchema = productFieldsSchema
+  .omit({ storeId: true, stock: true })
+  .extend({ images: z.array(ImageUrlSchema).optional() })
+  .partial()
+  .strict()
+  .superRefine((product, context) => {
+    if (
+      product.price !== undefined &&
+      product.discountPrice !== undefined &&
+      product.discountPrice > product.price
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['discountPrice'],
+        message: 'discountPrice must not exceed price',
+      });
+    }
+    if (
+      product.price !== undefined &&
+      product.comparePrice !== undefined &&
+      product.comparePrice < product.price
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['comparePrice'],
+        message: 'comparePrice must not be less than price',
+      });
+    }
+  })
+  .refine((value) => Object.keys(value).length > 0, 'At least one product field is required');
+export type ManagerProductUpdateInput = z.infer<typeof managerProductUpdateSchema>;
+
+export const managerProductIdParamsSchema = z.object({
+  id: ObjectIdSchema,
+});
+
+export const managerStockAdjustmentSchema = z
+  .object({
+    adjustment: z
+      .number()
+      .int()
+      .min(-Number.MAX_SAFE_INTEGER)
+      .max(Number.MAX_SAFE_INTEGER)
+      .refine((value) => value !== 0, 'Stock adjustment cannot be zero'),
+  })
+  .strict();
+
+export const managerProductListQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).max(1_000_000).optional().default(1),
+    limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+    search: z.string().trim().max(200).optional(),
+    minPrice: z.coerce
+      .number()
+      .nonnegative()
+      .refine(isValidMoney, 'Minimum price must have at most two decimal places')
+      .optional(),
+    maxPrice: z.coerce
+      .number()
+      .nonnegative()
+      .refine(isValidMoney, 'Maximum price must have at most two decimal places')
+      .optional(),
+    minStock: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+    maxStock: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+    unit: z.enum(['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'] as const).optional(),
+    categoryId: ObjectIdSchema.optional(),
+    isActive: BooleanQuerySchema.optional(),
+    isFeatured: BooleanQuerySchema.optional(),
+  })
+  .strict()
+  .superRefine((query, context) => {
+    if (
+      query.minPrice !== undefined &&
+      query.maxPrice !== undefined &&
+      query.minPrice > query.maxPrice
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['maxPrice'],
+        message: 'Maximum price must be greater than or equal to minimum price',
+      });
+    }
+    if (
+      query.minStock !== undefined &&
+      query.maxStock !== undefined &&
+      query.minStock > query.maxStock
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['maxStock'],
+        message: 'Maximum stock must be greater than or equal to minimum stock',
+      });
+    }
+    if ((query.page - 1) * query.limit > 1_000_000) {
+      context.addIssue({
+        code: 'custom',
+        path: ['page'],
+        message: 'Page is too large',
+      });
+    }
+  });
+export type ManagerProductListQuery = z.infer<typeof managerProductListQuerySchema>;
 
 // ---------------------------------------------------------------------------
 // Cart / CartItem
@@ -315,8 +444,8 @@ export const productSearchQuerySchema = z.object({
     .nonnegative()
     .refine(isValidMoney, 'Maximum price must have at most two decimal places')
     .optional(),
-  minStock: z.coerce.number().int().nonnegative().optional(),
-  maxStock: z.coerce.number().int().nonnegative().optional(),
+  minStock: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  maxStock: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   unit: z.enum(['kg', 'gram', 'litre', 'piece', 'dozen', 'pack'] as const).optional(),
   isFeatured: z.coerce.boolean().optional(),
   storeId: ObjectIdSchema.optional(),
@@ -466,15 +595,13 @@ export type CustomerDashboardOrdersQuery = z.infer<typeof customerDashboardOrder
 // Admin API query and mutation validation
 // ---------------------------------------------------------------------------
 
-const AdminBooleanQuerySchema = z.enum(['true', 'false']).transform((value) => value === 'true');
-
 export const adminUserListQuerySchema = z
   .object({
     page: z.coerce.number().int().min(1).max(1_000_000).optional().default(1),
     limit: z.coerce.number().int().min(1).max(100).optional().default(20),
     role: z.enum(['customer', 'store_manager', 'admin'] as const).optional(),
-    isActive: AdminBooleanQuerySchema.optional(),
-    isApproved: AdminBooleanQuerySchema.optional(),
+    isActive: BooleanQuerySchema.optional(),
+    isApproved: BooleanQuerySchema.optional(),
   })
   .strict();
 

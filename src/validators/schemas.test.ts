@@ -18,6 +18,11 @@ import {
   adminManagerApprovalBodySchema,
   adminUserActiveBodySchema,
   adminRecordIdParamsSchema,
+  managerProductCreateSchema,
+  managerProductUpdateSchema,
+  managerProductListQuerySchema,
+  managerProductIdParamsSchema,
+  managerStockAdjustmentSchema,
 } from './schemas.js';
 
 function isValid(
@@ -266,6 +271,78 @@ test('admin payment and mutation schemas reject invalid values and identity fiel
   assert.equal(isValid(adminUserActiveBodySchema, { isActive: false }), true);
   assert.equal(isValid(adminUserActiveBodySchema, { isActive: 'false' }), false);
   assert.equal(isValid(adminRecordIdParamsSchema, { id: 'not-an-object-id' }), false);
+});
+
+test('manager product schemas enforce store-derived ownership and HTTP(S) images', () => {
+  const product = {
+    name: 'Apple',
+    slug: 'apple',
+    price: 10,
+    stock: 5,
+    unit: 'kg',
+    images: ['https://cdn.example.com/apple.png'],
+    isActive: true,
+    isFeatured: false,
+  };
+  assert.equal(isValid(managerProductCreateSchema, product), true);
+  assert.equal(
+    isValid(managerProductCreateSchema, {
+      ...product,
+      storeId: '000000000000000000000001',
+    }),
+    false
+  );
+  assert.equal(
+    isValid(managerProductCreateSchema, {
+      ...product,
+      images: ['data:image/png;base64,abc'],
+    }),
+    false
+  );
+  assert.equal(isValid(managerProductCreateSchema, { ...product, discountPrice: 11 }), false);
+  assert.equal(isValid(managerProductCreateSchema, { ...product, stock: 1.5 }), false);
+
+  assert.equal(isValid(managerProductUpdateSchema, { name: 'New name' }), true);
+  assert.equal(isValid(managerProductUpdateSchema, {}), false);
+  assert.equal(isValid(managerProductUpdateSchema, { stock: 12 }), false);
+  assert.equal(
+    isValid(managerProductUpdateSchema, {
+      name: 'New name',
+      storeId: '000000000000000000000001',
+    }),
+    false
+  );
+});
+
+test('manager product queries and stock adjustments validate bounds and filters', () => {
+  const parsed = managerProductListQuerySchema.parse({
+    page: '2',
+    limit: '10',
+    isActive: 'false',
+    isFeatured: 'true',
+  });
+  assert.equal(parsed.page, 2);
+  assert.equal(parsed.isActive, false);
+  assert.equal(parsed.isFeatured, true);
+
+  assert.equal(isValid(managerProductListQuerySchema, { limit: '101' }), false);
+  assert.equal(isValid(managerProductListQuerySchema, { minPrice: '20', maxPrice: '10' }), false);
+  assert.equal(isValid(managerProductListQuerySchema, { minStock: '9007199254740992' }), false);
+  assert.equal(
+    isValid(managerProductListQuerySchema, { storeId: '000000000000000000000001' }),
+    false
+  );
+  assert.equal(isValid(managerProductIdParamsSchema, { id: 'invalid' }), false);
+  assert.equal(isValid(managerStockAdjustmentSchema, { adjustment: -3 }), true);
+  assert.equal(isValid(managerStockAdjustmentSchema, { adjustment: 0 }), false);
+  assert.equal(isValid(managerStockAdjustmentSchema, { adjustment: 1.5 }), false);
+  assert.equal(
+    isValid(managerStockAdjustmentSchema, {
+      adjustment: 1,
+      storeId: '000000000000000000000001',
+    }),
+    false
+  );
 });
 
 test('addressSchema no longer requires or trusts a client-provided userId', () => {
