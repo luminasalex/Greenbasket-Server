@@ -30,7 +30,11 @@ function createOrder(overrides: Partial<Order> = {}): Order {
   };
 }
 
-function createPayment(order: Order, status: Payment['status']): Payment {
+function createPayment(
+  order: Order,
+  status: Payment['status'],
+  overrides: Partial<Payment> = {}
+): Payment {
   return {
     _id: new ObjectId(),
     orderId: order._id!,
@@ -42,6 +46,7 @@ function createPayment(order: Order, status: Payment['status']): Payment {
     provider: 'sslcommerz',
     createdAt: new Date('2026-12-20T00:00:00.000Z'),
     updatedAt: new Date('2026-12-20T00:00:00.000Z'),
+    ...overrides,
   };
 }
 
@@ -58,6 +63,9 @@ function createFakeStore(order: Order, initialPayments: Payment[] = []) {
             return currentOrder;
           }
           return null;
+        },
+        async findPayment(paymentId) {
+          return paymentRecords.find((payment) => payment._id?.equals(paymentId)) ?? null;
         },
         async findActivePayment(orderId) {
           return (
@@ -155,6 +163,83 @@ test('retry rejects an existing active attempt without creating another', async 
     (error: unknown) => error instanceof ServiceError && error.statusCode === 409
   );
   assert.equal(fake.getPayments().length, 1);
+});
+
+test('retry rejects failed payments with uncertain transaction outcomes', async () => {
+  for (const reference of [
+    { transactionId: 'GBuncertain' },
+    { valId: 'uncertain-validation' },
+    { gatewayResponse: { tran_id: 'GBuncertain' } },
+    { gatewayResponse: { val_id: 'uncertain-validation' } },
+  ]) {
+    const order = createOrder();
+    const uncertainAttempt = createPayment(order, 'failed', reference);
+    order.paymentId = uncertainAttempt._id;
+    const fake = createFakeStore(order, [uncertainAttempt]);
+
+    await assert.rejects(
+      createService(fake.store).retryPayment(order._id!, order.userId),
+      (error: unknown) =>
+        error instanceof ServiceError &&
+        error.statusCode === 409 &&
+        error.message.includes('outcome is uncertain')
+    );
+    assert.equal(fake.getPayments().length, 1);
+    assert.ok(fake.getOrder().paymentId?.equals(uncertainAttempt._id!));
+  }
+});
+
+test('retry converts a concurrent unique-index conflict into a safe conflict response', async () => {
+  const order = createOrder();
+  const previousPayment = createPayment(order, 'failed');
+  order.paymentId = previousPayment._id;
+  const fake = createFakeStore(order, [previousPayment]);
+  const conflictingStore: PaymentRetryStore = {
+    withTransaction: (work) =>
+      fake.store.withTransaction((transaction) =>
+        work({
+          ...transaction,
+          async insertPayment() {
+            throw Object.assign(new Error('duplicate active attempt'), { code: 11000 });
+          },
+        })
+      ),
+  };
+
+  await assert.rejects(
+    createService(conflictingStore).retryPayment(order._id!, order.userId),
+    (error: unknown) =>
+      error instanceof ServiceError &&
+      error.statusCode === 409 &&
+      error.message.includes('active payment attempt')
+  );
+  assert.equal(fake.getPayments().length, 1);
+  assert.ok(fake.getOrder().paymentId?.equals(previousPayment._id!));
+});
+
+test('retry accepts a recorded definitive sandbox rejection and rejects broken order-payment links', async () => {
+  const order = createOrder();
+  const rejectedAttempt = createPayment(order, 'failed');
+  rejectedAttempt.transactionId = 'GBrejected';
+  rejectedAttempt.gatewayResponse = { initiation_status: 'FAILED' };
+  order.paymentId = rejectedAttempt._id;
+  const fake = createFakeStore(order, [rejectedAttempt]);
+  const service = createService(fake.store);
+
+  const retry = await service.retryPayment(order._id!, order.userId);
+  assert.equal(retry.status, 'pending');
+  assert.equal(fake.getPayments().length, 2);
+
+  const brokenOrder = createOrder({ paymentStatus: 'failed' });
+  const unrelatedPayment = createPayment(brokenOrder, 'failed');
+  unrelatedPayment.orderId = new ObjectId();
+  brokenOrder.paymentId = unrelatedPayment._id;
+  const brokenFake = createFakeStore(brokenOrder, [unrelatedPayment]);
+  await assert.rejects(
+    createService(brokenFake.store).retryPayment(brokenOrder._id!, brokenOrder.userId),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 409
+  );
+  assert.equal(brokenFake.getPayments().length, 1);
 });
 
 test('retry rejects orders that are not owned, unpaid, active, and SSLCommerz eligible', async () => {

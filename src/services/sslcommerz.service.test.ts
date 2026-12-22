@@ -51,12 +51,12 @@ function createOrder(overrides: Partial<Order> = {}): Order {
   };
 }
 
-function createPayment(overrides: Partial<Payment> = {}): Payment {
+function createPayment(order: Order, overrides: Partial<Payment> = {}): Payment {
   return {
     _id: paymentId,
-    orderId,
-    userId,
-    storeId: new ObjectId(),
+    orderId: order._id!,
+    userId: order.userId,
+    storeId: order.storeId,
     amount: 15.5,
     currency: 'USD',
     status: 'pending',
@@ -81,7 +81,7 @@ function createProfile(): Profile {
   };
 }
 
-function createFakeStore(order = createOrder(), payment = createPayment()) {
+function createFakeStore(order = createOrder(), payment = createPayment(order)) {
   let currentOrder = order;
   let currentPayment = payment;
   const store: SslCommerzStore = {
@@ -103,21 +103,37 @@ function createFakeStore(order = createOrder(), payment = createPayment()) {
         ? currentOrder
         : null;
     },
-    async assignTransactionId(id, transactionId, updatedAt) {
+    async assignTransactionId(id, linkedOrderId, ownerId, storeId, transactionId, updatedAt) {
       if (
         !id.equals(currentPayment._id!) ||
+        !linkedOrderId.equals(currentOrder._id!) ||
+        !ownerId.equals(currentOrder.userId) ||
+        !storeId.equals(currentOrder.storeId) ||
+        !currentOrder.paymentId?.equals(id) ||
         currentPayment.status !== 'pending' ||
-        currentPayment.transactionId
+        currentPayment.transactionId ||
+        !currentPayment.orderId.equals(linkedOrderId) ||
+        !currentPayment.userId.equals(ownerId) ||
+        !currentPayment.storeId.equals(storeId)
       ) {
         return false;
       }
       currentPayment = { ...currentPayment, transactionId, updatedAt };
       return true;
     },
-    async markPaymentInitiationFailed(id, linkedOrderId, transactionId, updatedAt) {
+    async markPaymentInitiationFailed(
+      id,
+      linkedOrderId,
+      ownerId,
+      storeId,
+      transactionId,
+      updatedAt
+    ) {
       if (
         !id.equals(currentPayment._id!) ||
         !linkedOrderId.equals(currentOrder._id!) ||
+        !ownerId.equals(currentOrder.userId) ||
+        !storeId.equals(currentOrder.storeId) ||
         currentPayment.transactionId !== transactionId ||
         currentPayment.status !== 'pending'
       ) {
@@ -218,6 +234,67 @@ test('initiation uses owned pending order data and only contacts the fixed sandb
   assert.equal(fake.getPayment().transactionId, result.transactionId);
 });
 
+test('concurrent initiation permits exactly one gateway request for an order', async () => {
+  const fake = createFakeStore();
+  const calls: string[] = [];
+  const service = createSslCommerzService({
+    store: fake.store,
+    ensureCustomer: async () => createProfile(),
+    getConfig: () => config,
+    fetch: async (input) => {
+      calls.push(String(input));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return new Response(
+        JSON.stringify({
+          status: 'SUCCESS',
+          GatewayPageURL: 'https://sandbox.sslcommerz.com/pay/session',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    },
+    createTransactionId: () => `GBconcurrent${calls.length}`,
+  });
+
+  const attempts = await Promise.allSettled([
+    service.initiatePayment(orderId, userId),
+    service.initiatePayment(orderId, userId),
+  ]);
+  assert.equal(attempts.filter((attempt) => attempt.status === 'fulfilled').length, 1);
+  assert.equal(attempts.filter((attempt) => attempt.status === 'rejected').length, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(fake.getPayment().status, 'pending');
+  assert.ok(fake.getPayment().transactionId);
+});
+
+test('ambiguous initiation failure stays pending and cannot be initiated again', async () => {
+  const fake = createFakeStore();
+  let gatewayCalls = 0;
+  const service = createSslCommerzService({
+    store: fake.store,
+    ensureCustomer: async () => createProfile(),
+    getConfig: () => config,
+    fetch: async () => {
+      gatewayCalls += 1;
+      throw new Error('connection lost after request');
+    },
+    createTransactionId: () => 'GBambiguous',
+  });
+
+  await assert.rejects(
+    service.initiatePayment(orderId, userId),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 502
+  );
+  assert.equal(fake.getPayment().status, 'pending');
+  assert.equal(fake.getOrder().paymentStatus, 'pending');
+  assert.equal(fake.getPayment().transactionId, 'GBambiguous');
+
+  await assert.rejects(
+    service.initiatePayment(orderId, userId),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 409
+  );
+  assert.equal(gatewayCalls, 1);
+});
+
 test('initiation rejects a gateway URL outside the SSLCommerz sandbox', async () => {
   const fake = createFakeStore();
   const service = createSslCommerzService({
@@ -232,6 +309,28 @@ test('initiation rejects a gateway URL outside the SSLCommerz sandbox', async ()
     service.initiatePayment(orderId, userId),
     (error: unknown) => error instanceof ServiceError && error.statusCode === 502
   );
+});
+
+test('initiation rejects a payment record that does not match the order store', async () => {
+  const fake = createFakeStore();
+  fake.getPayment().storeId = new ObjectId();
+  let gatewayCalls = 0;
+  const service = createSslCommerzService({
+    store: fake.store,
+    ensureCustomer: async () => createProfile(),
+    getConfig: () => config,
+    fetch: async () => {
+      gatewayCalls += 1;
+      return new Response('{}', { status: 200 });
+    },
+    createTransactionId: () => 'GBmismatched',
+  });
+
+  await assert.rejects(
+    service.initiatePayment(orderId, userId),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 409
+  );
+  assert.equal(gatewayCalls, 0);
 });
 
 test('a definite sandbox initiation failure marks the attempt failed for an eligible retry', async () => {
@@ -254,9 +353,10 @@ test('a definite sandbox initiation failure marks the attempt failed for an elig
 
 test('IPN validates the transaction with sandbox and applies payment and order updates once', async () => {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const order = createOrder();
   const assignedFake = createFakeStore(
-    createOrder(),
-    createPayment({ transactionId: 'GBtesttransaction' })
+    order,
+    createPayment(order, { transactionId: 'GBtesttransaction' })
   );
   const ipnService = createSslCommerzService({
     store: assignedFake.store,
@@ -298,10 +398,8 @@ test('IPN validates the transaction with sandbox and applies payment and order u
 });
 
 test('IPN rejects mismatched validation data without changing the payment', async () => {
-  const fake = createFakeStore(
-    createOrder(),
-    createPayment({ transactionId: 'GBtesttransaction' })
-  );
+  const order = createOrder();
+  const fake = createFakeStore(order, createPayment(order, { transactionId: 'GBtesttransaction' }));
   const service = createSslCommerzService({
     store: fake.store,
     ensureCustomer: async () => createProfile(),
@@ -324,10 +422,8 @@ test('IPN rejects mismatched validation data without changing the payment', asyn
 });
 
 test('authenticated verification requires both payment ownership and the linked customer order', async () => {
-  const fake = createFakeStore(
-    createOrder(),
-    createPayment({ transactionId: 'GBtesttransaction' })
-  );
+  const order = createOrder();
+  const fake = createFakeStore(order, createPayment(order, { transactionId: 'GBtesttransaction' }));
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const service = createSslCommerzService({
     store: fake.store,

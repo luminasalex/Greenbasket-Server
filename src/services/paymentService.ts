@@ -8,9 +8,21 @@ import { toObjectId } from './serviceValidation.js';
 
 export interface PaymentRetryTransaction {
   findOrder(orderId: ObjectId, userId: ObjectId): Promise<Order | null>;
+  findPayment(paymentId: ObjectId): Promise<Payment | null>;
   findActivePayment(orderId: ObjectId): Promise<Payment | null>;
   insertPayment(payment: Omit<Payment, '_id'>): Promise<ObjectId>;
   linkOrderPayment(order: Order, paymentId: ObjectId, updatedAt: Date): Promise<boolean>;
+}
+
+function isPaymentConcurrencyError(error: unknown): boolean {
+  if (isDuplicateKeyError(error)) return true;
+  if (error === null || typeof error !== 'object') return false;
+  if ('code' in error && typeof error.code === 'number' && error.code === 112) return true;
+  return (
+    'hasErrorLabel' in error &&
+    typeof error.hasErrorLabel === 'function' &&
+    error.hasErrorLabel('TransientTransactionError')
+  );
 }
 
 export interface PaymentRetryStore {
@@ -38,6 +50,7 @@ const mongoPaymentRetryStore: PaymentRetryStore = {
 
       const transaction: PaymentRetryTransaction = {
         findOrder: (orderId, userId) => orders().findOne({ _id: orderId, userId }, { session }),
+        findPayment: (paymentId) => payments().findOne({ _id: paymentId }, { session }),
         findActivePayment: (orderId) =>
           payments().findOne({ orderId, provider: 'sslcommerz', status: 'pending' }, { session }),
         insertPayment: async (payment) =>
@@ -55,7 +68,7 @@ const mongoPaymentRetryStore: PaymentRetryStore = {
               storeId: order.storeId,
               paymentProvider: 'sslcommerz',
               status: { $in: ['pending', 'confirmed'] },
-              paymentStatus: { $in: ['pending', 'failed'] },
+              paymentStatus: 'failed',
               ...previousPaymentFilter,
             },
             {
@@ -105,14 +118,45 @@ export function createPaymentService(
           if (!['pending', 'confirmed'].includes(order.status)) {
             throw new ServiceError('Order cannot be paid in its current state', 409);
           }
-          if (!['pending', 'failed'].includes(order.paymentStatus)) {
-            throw new ServiceError('Order is not eligible for payment retry', 409);
+          if (order.paymentStatus !== 'failed') {
+            throw new ServiceError('Only failed payments can be retried', 409);
           }
           if (!isValidMoney(order.total) || order.total <= 0) {
             throw new ServiceError('Order payment amount is invalid', 409);
           }
           if (!order._id || !order.storeId) {
             throw new ServiceError('Order payment details are incomplete', 409);
+          }
+          if (!order.paymentId) {
+            throw new ServiceError('The failed payment is not linked to this order', 409);
+          }
+
+          const previousPayment = await transaction.findPayment(order.paymentId);
+          if (
+            !previousPayment ||
+            !previousPayment.orderId.equals(order._id) ||
+            !previousPayment.userId.equals(userId) ||
+            !previousPayment.storeId.equals(order.storeId) ||
+            previousPayment.provider !== 'sslcommerz' ||
+            previousPayment.status !== 'failed' ||
+            previousPayment.amount !== order.total ||
+            previousPayment.currency !== 'USD'
+          ) {
+            throw new ServiceError('The failed payment does not match this order', 409);
+          }
+          const hasGatewayReference = [
+            previousPayment.transactionId,
+            previousPayment.valId,
+            previousPayment.gatewayResponse?.tran_id,
+            previousPayment.gatewayResponse?.val_id,
+          ].some((reference) => typeof reference === 'string' && reference.length > 0);
+          const safelyRetryable =
+            !hasGatewayReference || previousPayment.gatewayResponse?.initiation_status === 'FAILED';
+          if (!safelyRetryable) {
+            throw new ServiceError(
+              'Payment outcome is uncertain; reconcile it before retrying',
+              409
+            );
           }
 
           const activePayment = await transaction.findActivePayment(order._id);
@@ -141,7 +185,7 @@ export function createPaymentService(
           return { ...attempt, _id: paymentId };
         });
       } catch (error) {
-        if (isDuplicateKeyError(error)) {
+        if (isPaymentConcurrencyError(error)) {
           throw new ServiceError('An active payment attempt already exists for this order', 409);
         }
         throw error;

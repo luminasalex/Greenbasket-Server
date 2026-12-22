@@ -453,6 +453,7 @@ const GatewayMoneySchema = z.union([MoneySchema, z.string().trim().min(1)]);
 
 export const paymentGatewayMetadataSchema = z
   .object({
+    initiation_status: z.string().trim().min(1).nullish(),
     status: z.string().trim().min(1).nullish(),
     tran_id: z.string().trim().min(1).nullish(),
     val_id: z.string().trim().min(1).nullish(),

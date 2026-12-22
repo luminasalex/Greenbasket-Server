@@ -22,6 +22,7 @@ export const PAYMENT_PROVIDERS = ['sslcommerz', 'cod'] as const;
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
 
 export interface SslCommerzGatewayMetadata extends Record<string, unknown> {
+  initiation_status?: string | null;
   status?: string | null;
   tran_id?: string | null;
   val_id?: string | null;

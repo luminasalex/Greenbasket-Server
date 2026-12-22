@@ -77,12 +77,17 @@ export interface SslCommerzStore {
   findOrderForPayment(payment: Payment, userId: ObjectId): Promise<Order | null>;
   assignTransactionId(
     paymentId: ObjectId,
+    orderId: ObjectId,
+    userId: ObjectId,
+    storeId: ObjectId,
     transactionId: string,
     updatedAt: Date
   ): Promise<boolean>;
   markPaymentInitiationFailed(
     paymentId: ObjectId,
     orderId: ObjectId,
+    userId: ObjectId,
+    storeId: ObjectId,
     transactionId: string,
     updatedAt: Date
   ): Promise<boolean>;
@@ -90,6 +95,18 @@ export interface SslCommerzStore {
 }
 
 type FetchGateway = typeof fetch;
+
+function isPaymentConcurrencyError(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false;
+  if ('code' in error && typeof error.code === 'number' && [11000, 112].includes(error.code)) {
+    return true;
+  }
+  return (
+    'hasErrorLabel' in error &&
+    typeof error.hasErrorLabel === 'function' &&
+    error.hasErrorLabel('TransientTransactionError')
+  );
+}
 
 function getRequiredEnvironmentValue(env: NodeJS.ProcessEnv, key: string): string {
   const value = env[key]?.trim();
@@ -232,19 +249,68 @@ function createMongoStore(): SslCommerzStore {
         paymentProvider: 'sslcommerz',
       });
     },
-    async assignTransactionId(paymentId, transactionId, updatedAt) {
-      const result = await payments().updateOne(
-        {
-          _id: paymentId,
-          provider: 'sslcommerz',
-          status: 'pending',
-          transactionId: { $exists: false },
-        },
-        { $set: { transactionId, updatedAt } }
-      );
-      return result.modifiedCount === 1;
+    async assignTransactionId(paymentId, orderId, userId, storeId, transactionId, updatedAt) {
+      const client = getMongoClient();
+      if (!client) throw new ServiceError('MongoDB client not connected', 503);
+
+      const session = client.startSession();
+      try {
+        session.startTransaction();
+        const orderUpdate = await orders().updateOne(
+          {
+            _id: orderId,
+            userId,
+            storeId,
+            paymentProvider: 'sslcommerz',
+            paymentId,
+            paymentStatus: 'pending',
+            status: { $in: ['pending', 'confirmed'] },
+          },
+          { $set: { updatedAt } },
+          { session }
+        );
+        if (orderUpdate.matchedCount !== 1) {
+          await session.abortTransaction();
+          return false;
+        }
+
+        const paymentUpdate = await payments().updateOne(
+          {
+            _id: paymentId,
+            orderId,
+            userId,
+            storeId,
+            provider: 'sslcommerz',
+            status: 'pending',
+            transactionId: { $exists: false },
+          },
+          { $set: { transactionId, updatedAt } },
+          { session }
+        );
+        if (paymentUpdate.modifiedCount !== 1) {
+          await session.abortTransaction();
+          return false;
+        }
+        await session.commitTransaction();
+        return true;
+      } catch (error) {
+        if (session.inTransaction()) await session.abortTransaction();
+        if (isPaymentConcurrencyError(error)) {
+          throw new ServiceError('Payment initiation is already in progress', 409);
+        }
+        throw error;
+      } finally {
+        await session.endSession();
+      }
     },
-    async markPaymentInitiationFailed(paymentId, orderId, transactionId, updatedAt) {
+    async markPaymentInitiationFailed(
+      paymentId,
+      orderId,
+      userId,
+      storeId,
+      transactionId,
+      updatedAt
+    ) {
       const client = getMongoClient();
       if (!client) throw new ServiceError('MongoDB client not connected', 503);
 
@@ -255,11 +321,19 @@ function createMongoStore(): SslCommerzStore {
           {
             _id: paymentId,
             orderId,
+            userId,
+            storeId,
             provider: 'sslcommerz',
             status: 'pending',
             transactionId,
           },
-          { $set: { status: 'failed', updatedAt } },
+          {
+            $set: {
+              status: 'failed',
+              'gatewayResponse.initiation_status': 'FAILED',
+              updatedAt,
+            },
+          },
           { session }
         );
         const orderUpdate =
@@ -267,6 +341,8 @@ function createMongoStore(): SslCommerzStore {
             ? await orders().updateOne(
                 {
                   _id: orderId,
+                  userId,
+                  storeId,
                   paymentId,
                   paymentProvider: 'sslcommerz',
                   paymentStatus: 'pending',
@@ -471,6 +547,7 @@ export function createSslCommerzService(
         !payment ||
         payment.orderId.toHexString() !== order._id.toHexString() ||
         !payment.userId.equals(userId) ||
+        !payment.storeId.equals(order.storeId) ||
         payment.provider !== 'sslcommerz' ||
         payment.status !== 'pending' ||
         !amountsMatch(payment.amount, order.total) ||
@@ -484,6 +561,9 @@ export function createSslCommerzService(
 
       const config = getConfig();
       const transactionId = makeTransactionId();
+      if (!transactionId.trim() || transactionId.length > 128) {
+        throw new ServiceError('Could not generate a valid payment transaction reference', 500);
+      }
       const payload = new URLSearchParams({
         store_id: config.storeId,
         store_passwd: config.storePassword,
@@ -506,7 +586,16 @@ export function createSslCommerzService(
         cus_phone: requireCallbackAddress(order, 'phone'),
       });
 
-      if (!(await store.assignTransactionId(payment._id!, transactionId, now()))) {
+      if (
+        !(await store.assignTransactionId(
+          payment._id!,
+          order._id,
+          userId,
+          order.storeId,
+          transactionId,
+          now()
+        ))
+      ) {
         throw new ServiceError('Payment changed while initiation was processing', 409);
       }
 
@@ -522,7 +611,14 @@ export function createSslCommerzService(
       const gatewayResponse = body as SslCommerzGatewayResponse;
       const gatewayStatus = gatewayResponse.status?.toUpperCase();
       if (gatewayStatus === 'FAILED' || gatewayStatus === 'FAIL') {
-        await store.markPaymentInitiationFailed(payment._id!, order._id, transactionId, now());
+        await store.markPaymentInitiationFailed(
+          payment._id!,
+          order._id,
+          userId,
+          order.storeId,
+          transactionId,
+          now()
+        );
         throw new ServiceError('SSLCommerz sandbox could not initialize the payment', 502);
       }
       let checkoutUrl: URL;
