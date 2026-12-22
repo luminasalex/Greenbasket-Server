@@ -185,6 +185,19 @@ test('Gemini errors and empty responses are safe and never include upstream deta
       !error.message.includes('private')
   );
 
+  const invalidConfigurationService = createGeminiService({
+    env,
+    fetch: async () => new Response('private upstream details', { status: 400 }),
+  });
+  await assert.rejects(
+    invalidConfigurationService.chat({ messages: [{ role: 'user', text: 'Hello' }] }),
+    (error: unknown) =>
+      error instanceof ServiceError &&
+      error.statusCode === 503 &&
+      error.message.includes('API key') &&
+      !error.message.includes('private')
+  );
+
   const emptyResponseService = createGeminiService({
     env,
     fetch: async () => new Response(JSON.stringify({ candidates: [] }), { status: 200 }),

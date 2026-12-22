@@ -185,7 +185,13 @@ export function createGeminiService(
       if (response.status === 429) {
         throw new ServiceError('Gemini service is temporarily rate limited', 503);
       }
-      throw new ServiceError('Gemini service request failed', 502);
+      if (response.status === 400) {
+        throw new ServiceError(
+          'Gemini rejected the request; check the API key, model, and request configuration',
+          503
+        );
+      }
+      throw new ServiceError(`Gemini service request failed (upstream HTTP ${response.status})`, 502);
     }
 
     let body: unknown;
