@@ -15,9 +15,22 @@ export type OrderStatus =
   | 'delivered'
   | 'cancelled';
 
-export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+export const PAYMENT_STATUSES = ['pending', 'paid', 'failed', 'refunded'] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
-export type PaymentProvider = 'sslcommerz' | 'cod';
+export const PAYMENT_PROVIDERS = ['sslcommerz', 'cod'] as const;
+export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
+
+export interface SslCommerzGatewayMetadata extends Record<string, unknown> {
+  status?: string | null;
+  tran_id?: string | null;
+  val_id?: string | null;
+  amount?: number | string | null;
+  currency?: string | null;
+  card_type?: string | null;
+  card_brand?: string | null;
+  store_amount?: number | string | null;
+}
 
 export type AddressLabel = 'home' | 'work' | 'other';
 
@@ -136,7 +149,7 @@ export interface Order {
   status: OrderStatus;
   paymentStatus: PaymentStatus;
   paymentProvider: PaymentProvider;
-  paymentId?: ObjectId; // -> payments._id (sparse)
+  paymentId?: ObjectId; // -> latest payments._id; optional for legacy orders
   address: Record<string, unknown>;
   cartClearedAt?: Date;
   createdAt: Date;
@@ -152,12 +165,12 @@ export interface Payment {
   currency: string;
   status: PaymentStatus;
   provider: PaymentProvider;
-  transactionId?: string; // SSLCommerz tran_id (unique sparse)
-  valId?: string;
-  cardType?: string;
-  cardBrand?: string;
-  storeAmount?: number;
-  gatewayResponse?: Record<string, unknown>;
+  transactionId?: string; // SSLCommerz tran_id; absent for COD and before gateway initiation
+  valId?: string; // SSLCommerz validation ID, stored after successful validation
+  cardType?: string; // SSLCommerz response metadata
+  cardBrand?: string; // SSLCommerz response metadata
+  storeAmount?: number; // SSLCommerz response metadata
+  gatewayResponse?: SslCommerzGatewayMetadata; // allowlisted fields plus legacy gateway fields
   createdAt: Date;
   updatedAt: Date;
 }

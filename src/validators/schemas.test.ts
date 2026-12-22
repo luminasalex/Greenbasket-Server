@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAYMENT_PROVIDERS, PAYMENT_STATUSES } from '../types/database.js';
 import {
   productSchema,
   productSearchQuerySchema,
@@ -172,6 +173,128 @@ test('paymentSchema rejects NaN and Infinity amount/storeAmount', () => {
   assert.equal(isValid(paymentSchema, { ...base, storeAmount: NaN }), false);
   assert.equal(isValid(paymentSchema, { ...base, storeAmount: Infinity }), false);
   assert.equal(isValid(paymentSchema, base), true);
+});
+
+test('Payment and Order share statuses and providers while retaining COD and legacy references', () => {
+  const order = {
+    userId: '000000000000000000000000',
+    storeId: '000000000000000000000000',
+    items: [
+      {
+        productId: '000000000000000000000000',
+        name: 'Apple',
+        slug: 'apple',
+        quantity: 1,
+        price: 1,
+        total: 1,
+      },
+    ],
+    subtotal: 1,
+    tax: 0,
+    shippingFee: 0,
+    discount: 0,
+    total: 1,
+    status: 'pending',
+    paymentStatus: 'pending',
+    paymentProvider: 'cod',
+    address: {},
+  };
+  const codPayment = {
+    orderId: '000000000000000000000000',
+    userId: '000000000000000000000000',
+    storeId: '000000000000000000000000',
+    amount: 1,
+    currency: 'USD',
+    status: 'pending',
+    provider: 'cod',
+  };
+
+  assert.equal(isValid(orderSchema, order), true);
+  assert.equal(isValid(orderSchema, { ...order, paymentId: '000000000000000000000001' }), true);
+  assert.equal(isValid(paymentSchema, codPayment), true);
+  assert.equal(isValid(paymentSchema, { ...codPayment, status: 'cancelled' }), false);
+  for (const status of PAYMENT_STATUSES) {
+    assert.equal(isValid(orderSchema, { ...order, paymentStatus: status }), true);
+    assert.equal(isValid(paymentSchema, { ...codPayment, status }), true);
+  }
+  for (const provider of PAYMENT_PROVIDERS) {
+    assert.equal(isValid(orderSchema, { ...order, paymentProvider: provider }), true);
+    assert.equal(isValid(paymentSchema, { ...codPayment, provider }), true);
+  }
+});
+
+test('paymentSchema validates SSLCommerz references and amounts while allowing legacy metadata', () => {
+  const base = {
+    orderId: '000000000000000000000000',
+    userId: '000000000000000000000000',
+    storeId: '000000000000000000000000',
+    amount: 10,
+    currency: 'USD',
+    status: 'paid',
+    provider: 'sslcommerz',
+    transactionId: 'GBtransaction',
+    valId: 'validation-id',
+    storeAmount: 9.5,
+    gatewayResponse: {
+      status: 'VALID',
+      tran_id: 'GBtransaction',
+      val_id: 'validation-id',
+      amount: '10.00',
+      currency: 'USD',
+      store_amount: '9.50',
+      legacy_gateway_field: 'retained',
+    },
+  };
+
+  assert.equal(isValid(paymentSchema, base), true);
+  assert.equal(
+    isValid(paymentSchema, {
+      ...base,
+      gatewayResponse: {
+        ...base.gatewayResponse,
+        card_type: null,
+        card_brand: null,
+        store_amount: null,
+        legacy_null_field: null,
+      },
+    }),
+    true
+  );
+  assert.equal(
+    isValid(paymentSchema, {
+      ...base,
+      gatewayResponse: { ...base.gatewayResponse, tran_id: 'another-transaction' },
+    }),
+    false
+  );
+  assert.equal(
+    isValid(paymentSchema, {
+      ...base,
+      gatewayResponse: { ...base.gatewayResponse, val_id: 'another-validation' },
+    }),
+    false
+  );
+  assert.equal(
+    isValid(paymentSchema, {
+      ...base,
+      gatewayResponse: { ...base.gatewayResponse, amount: '10.01' },
+    }),
+    false
+  );
+  assert.equal(
+    isValid(paymentSchema, {
+      ...base,
+      gatewayResponse: { ...base.gatewayResponse, currency: 'BDT' },
+    }),
+    false
+  );
+  assert.equal(
+    isValid(paymentSchema, {
+      ...base,
+      gatewayResponse: { ...base.gatewayResponse, store_amount: '9.49' },
+    }),
+    false
+  );
 });
 
 test('cartItemSchema rejects NaN priceAtAdd', () => {

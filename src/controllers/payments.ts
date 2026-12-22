@@ -31,8 +31,7 @@ export function createPaymentsController(
   } = {}
 ) {
   const retryOrderPayment = services.retryPayment ?? retryPayment;
-  const initiateSslCommerzPayment =
-    services.initiatePayment ?? sslCommerzService.initiatePayment;
+  const initiateSslCommerzPayment = services.initiatePayment ?? sslCommerzService.initiatePayment;
   const verifySslCommerzPayment = services.verifyPayment ?? sslCommerzService.verifyPayment;
   const handleSslCommerzIpn = services.handleIpn ?? sslCommerzService.handleIpn;
 

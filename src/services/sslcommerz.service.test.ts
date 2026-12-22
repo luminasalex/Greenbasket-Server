@@ -97,11 +97,9 @@ function createFakeStore(order = createOrder(), payment = createPayment()) {
       return currentPayment.transactionId === transactionId ? currentPayment : null;
     },
     async findOrderForPayment(payment, ownerId) {
-      return (
-        payment._id?.equals(currentOrder.paymentId!) &&
+      return payment._id?.equals(currentOrder.paymentId!) &&
         payment.orderId.equals(currentOrder._id!) &&
         ownerId.equals(currentOrder.userId)
-      )
         ? currentOrder
         : null;
     },

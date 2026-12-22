@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { ObjectId } from 'mongodb';
+import { PAYMENT_PROVIDERS, PAYMENT_STATUSES } from '../types/database.js';
+
+const PaymentStatusSchema = z.enum(PAYMENT_STATUSES);
+const PaymentProviderSchema = z.enum(PAYMENT_PROVIDERS);
 
 /**
  * Reusable ObjectId validator for API inputs.
@@ -311,8 +315,8 @@ export const managerOrderListQuerySchema = z
         'cancelled',
       ] as const)
       .optional(),
-    paymentStatus: z.enum(['pending', 'paid', 'failed', 'refunded'] as const).optional(),
-    paymentProvider: z.enum(['sslcommerz', 'cod'] as const).optional(),
+    paymentStatus: PaymentStatusSchema.optional(),
+    paymentProvider: PaymentProviderSchema.optional(),
   })
   .strict()
   .superRefine((query, context) => {
@@ -432,12 +436,8 @@ export const orderSchema = z.object({
     ] as const,
     { error: 'Status is required' }
   ),
-  paymentStatus: z.enum(['pending', 'paid', 'failed', 'refunded'] as const, {
-    error: 'paymentStatus is required',
-  }),
-  paymentProvider: z.enum(['sslcommerz', 'cod'] as const, {
-    error: 'paymentProvider is required',
-  }),
+  paymentStatus: PaymentStatusSchema,
+  paymentProvider: PaymentProviderSchema,
   paymentId: ObjectIdSchema.optional(),
   address: z.record(z.string(), z.unknown()),
   cartClearedAt: z.date().optional(),
@@ -449,25 +449,93 @@ export type OrderInput = z.infer<typeof orderSchema>;
 // Payment
 // ---------------------------------------------------------------------------
 
-export const paymentSchema = z.object({
-  orderId: ObjectIdSchema,
-  userId: ObjectIdSchema,
-  storeId: ObjectIdSchema,
-  amount: MoneySchema,
-  currency: z.string({ error: 'Currency is required' }).min(1, 'Currency must not be empty'),
-  status: z.enum(['pending', 'paid', 'failed', 'refunded'] as const, {
-    error: 'Status is required',
-  }),
-  provider: z.enum(['sslcommerz', 'cod'] as const, {
-    error: 'Provider is required',
-  }),
-  transactionId: z.string().optional(),
-  valId: z.string().optional(),
-  cardType: z.string().optional(),
-  cardBrand: z.string().optional(),
-  storeAmount: MoneySchema.optional(),
-  gatewayResponse: z.record(z.string(), z.unknown()).optional(),
-});
+const GatewayMoneySchema = z.union([MoneySchema, z.string().trim().min(1)]);
+
+export const paymentGatewayMetadataSchema = z
+  .object({
+    status: z.string().trim().min(1).nullish(),
+    tran_id: z.string().trim().min(1).nullish(),
+    val_id: z.string().trim().min(1).nullish(),
+    amount: GatewayMoneySchema.nullish(),
+    currency: z.string().trim().min(1).nullish(),
+    card_type: z.string().nullish(),
+    card_brand: z.string().nullish(),
+    store_amount: GatewayMoneySchema.nullish(),
+  })
+  .passthrough();
+
+export const paymentSchema = z
+  .object({
+    orderId: ObjectIdSchema,
+    userId: ObjectIdSchema,
+    storeId: ObjectIdSchema,
+    amount: MoneySchema,
+    currency: z.string({ error: 'Currency is required' }).trim().min(1).max(10),
+    status: PaymentStatusSchema,
+    provider: PaymentProviderSchema,
+    transactionId: z.string().trim().min(1).max(128).optional(),
+    valId: z.string().trim().min(1).max(128).optional(),
+    cardType: z.string().optional(),
+    cardBrand: z.string().optional(),
+    storeAmount: MoneySchema.optional(),
+    gatewayResponse: paymentGatewayMetadataSchema.optional(),
+  })
+  .superRefine((payment, context) => {
+    const metadata = payment.gatewayResponse;
+    if (!metadata) return;
+
+    if (payment.transactionId && metadata.tran_id && payment.transactionId !== metadata.tran_id) {
+      context.addIssue({
+        code: 'custom',
+        path: ['gatewayResponse', 'tran_id'],
+        message: 'Gateway transaction ID must match transactionId',
+      });
+    }
+    if (payment.valId && metadata.val_id && payment.valId !== metadata.val_id) {
+      context.addIssue({
+        code: 'custom',
+        path: ['gatewayResponse', 'val_id'],
+        message: 'Gateway validation ID must match valId',
+      });
+    }
+    if (metadata.currency && payment.currency !== metadata.currency) {
+      context.addIssue({
+        code: 'custom',
+        path: ['gatewayResponse', 'currency'],
+        message: 'Gateway currency must match payment currency',
+      });
+    }
+    if (metadata.amount !== undefined && metadata.amount !== null) {
+      const gatewayAmount = Number(metadata.amount);
+      if (
+        !isValidMoney(gatewayAmount) ||
+        Math.round(gatewayAmount * 100) !== Math.round(payment.amount * 100)
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['gatewayResponse', 'amount'],
+          message: 'Gateway amount must match payment amount',
+        });
+      }
+    }
+    if (
+      metadata.store_amount !== undefined &&
+      metadata.store_amount !== null &&
+      payment.storeAmount !== undefined
+    ) {
+      const gatewayStoreAmount = Number(metadata.store_amount);
+      if (
+        !isValidMoney(gatewayStoreAmount) ||
+        Math.round(gatewayStoreAmount * 100) !== Math.round(payment.storeAmount * 100)
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['gatewayResponse', 'store_amount'],
+          message: 'Gateway store amount must match storeAmount',
+        });
+      }
+    }
+  });
 
 export const sslCommerzInitiationSchema = z
   .object({
@@ -551,9 +619,7 @@ export type CartItemParams = z.infer<typeof cartItemParamsSchema>;
 // ---------------------------------------------------------------------------
 
 export const checkoutSchema = z.object({
-  paymentProvider: z.enum(['sslcommerz', 'cod'] as const, {
-    error: 'Payment provider must be sslcommerz or cod',
-  }),
+  paymentProvider: PaymentProviderSchema,
   addressId: ObjectIdSchema,
 });
 
@@ -669,8 +735,8 @@ export const adminPaymentListQuerySchema = z
   .object({
     page: z.coerce.number().int().min(1).max(1_000_000).optional().default(1),
     limit: z.coerce.number().int().min(1).max(100).optional().default(20),
-    status: z.enum(['pending', 'paid', 'failed', 'refunded'] as const).optional(),
-    provider: z.enum(['sslcommerz', 'cod'] as const).optional(),
+    status: PaymentStatusSchema.optional(),
+    provider: PaymentProviderSchema.optional(),
   })
   .strict();
 
