@@ -30,6 +30,7 @@ function sessionManagerId(req: Request): ObjectId {
 
 export function createManagerProductsController(services: Partial<ManagerProductService> = {}) {
   const {
+    listCategories = managerProductService.listCategories,
     listProducts = managerProductService.listProducts,
     createProduct = managerProductService.createProduct,
     updateProduct = managerProductService.updateProduct,
@@ -38,6 +39,11 @@ export function createManagerProductsController(services: Partial<ManagerProduct
   } = services;
 
   return {
+    listCategories: async (req: Request, res: Response): Promise<Response> => {
+      const result = await listCategories(sessionManagerId(req));
+      return sendSuccess(res, result, 'Store categories retrieved');
+    },
+
     list: async (req: Request, res: Response): Promise<Response> => {
       const result = await listProducts(
         sessionManagerId(req),

@@ -144,11 +144,12 @@ test('manager product routes require authentication and manager approval', () =>
         method: Object.keys(methods)[0],
       };
     })
-    .filter(({ path }) => String(path).startsWith('/products'));
+    .filter(({ path }) => String(path).startsWith('/products') || path === '/categories');
 
   assert.deepEqual(
     registered.map(({ method, path }) => `${method} ${path}`),
     [
+      'get /categories',
       'get /products',
       'post /products',
       'put /products/:id',
@@ -159,6 +160,6 @@ test('manager product routes require authentication and manager approval', () =>
   for (const route of registered) {
     assert.equal(route.stack[0]?.handle, authenticate);
     assert.equal(route.stack[1]?.handle, approvedManagerAuthorization[1]);
-    assert.equal(route.stack.length, 4);
+    assert.equal(route.stack.length, route.path === '/categories' ? 3 : 4);
   }
 });

@@ -17,6 +17,7 @@ export interface ManagerProductDataStore {
   findManagerById(id: ObjectId): Promise<Profile | null>;
   findOwnedActiveStore(storeId: ObjectId, ownerId: ObjectId): Promise<Store | null>;
   findCategoryById(id: ObjectId): Promise<Category | null>;
+  listCategories(storeId: ObjectId): Promise<Category[]>;
   listProducts(filter: Filter<Product>, skip: number, limit: number): Promise<Product[]>;
   countProducts(filter: Filter<Product>): Promise<number>;
   createProduct(product: Omit<Product, '_id'>): Promise<Product>;
@@ -42,6 +43,8 @@ function createDefaultStore(): ManagerProductDataStore {
     findOwnedActiveStore: (storeId, ownerId) =>
       stores().findOne({ _id: storeId, ownerId, isActive: true }),
     findCategoryById: (id) => categories().findOne({ _id: id }),
+    listCategories: (storeId) =>
+      categories().find({ storeId, isActive: true }).sort({ name: 1 }).toArray(),
     listProducts: (filter, skip, limit) =>
       products().find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).toArray(),
     countProducts: (filter) => products().countDocuments(filter),
@@ -150,6 +153,11 @@ export function createManagerProductService(
   }
 
   return {
+    async listCategories(managerProfileId: ObjectId | string): Promise<Category[]> {
+      const ownedStore = await requireOwnedStore(managerProfileId);
+      return store.listCategories(ownedStore._id!);
+    },
+
     async listProducts(
       managerProfileId: ObjectId | string,
       input: ManagerProductListQuery

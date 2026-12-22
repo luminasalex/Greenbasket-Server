@@ -20,6 +20,11 @@ const router = Router();
 export const approvedManagerAuthorization = [authenticate, requireManagerApproval] as const;
 
 router.get(
+  '/categories',
+  ...approvedManagerAuthorization,
+  asyncHandler(managerProductsController.listCategories)
+);
+router.get(
   '/products',
   ...approvedManagerAuthorization,
   validate({ query: managerProductListQuerySchema }),

@@ -109,6 +109,9 @@ function makeFakeStore(config: {
     async findCategoryById(id) {
       return categories.find((category) => category._id?.equals(id)) ?? null;
     },
+    async listCategories(storeId) {
+      return categories.filter((category) => category.storeId.equals(storeId) && category.isActive);
+    },
     async listProducts(filter, skip, limit) {
       captured.listFilter = filter;
       captured.listSkip = skip;
@@ -213,6 +216,26 @@ test('manager product listing derives the store filter from the approved session
   assert.ok(result.products.every((product) => product.storeId.equals(storeAId)));
 });
 
+test('manager category listing returns only active categories from the owned store', async () => {
+  const storeId = new ObjectId();
+  const manager = makeProfile(storeId);
+  const ownedStore = makeStore(manager._id!, { _id: storeId });
+  const activeCategory = makeCategory(storeId);
+  const inactiveCategory = makeCategory(storeId);
+  inactiveCategory.isActive = false;
+  const foreignCategory = makeCategory(new ObjectId());
+  const fake = makeFakeStore({
+    managers: [manager],
+    stores: [ownedStore],
+    categories: [activeCategory, inactiveCategory, foreignCategory],
+  });
+  const service = createManagerProductService({ store: fake.store });
+
+  const result = await service.listCategories(manager._id!);
+
+  assert.deepEqual(result.map((category) => category._id), [activeCategory._id]);
+});
+
 test('manager product APIs reject unapproved, inactive, or non-owning managers', async () => {
   const storeId = new ObjectId();
   const unapproved = makeProfile(storeId, { isApproved: false });
@@ -229,6 +252,10 @@ test('manager product APIs reject unapproved, inactive, or non-owning managers',
   for (const manager of [unapproved, inactive, foreignManager]) {
     await assert.rejects(
       service.listProducts(manager._id!, query),
+      (error: unknown) => error instanceof ServiceError && error.statusCode === 403
+    );
+    await assert.rejects(
+      service.listCategories(manager._id!),
       (error: unknown) => error instanceof ServiceError && error.statusCode === 403
     );
   }
