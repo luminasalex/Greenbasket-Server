@@ -16,10 +16,12 @@ function customerProfileId(req: Request): ObjectId {
   return profile._id;
 }
 
-export function createCustomerController(services: {
-  getCustomerProfile?: typeof getCustomerProfile;
-  updateCustomerProfile?: typeof updateCustomerProfile;
-} = {}) {
+export function createCustomerController(
+  services: {
+    getCustomerProfile?: typeof getCustomerProfile;
+    updateCustomerProfile?: typeof updateCustomerProfile;
+  } = {}
+) {
   const {
     getCustomerProfile: getProfile = getCustomerProfile,
     updateCustomerProfile: updateProfile = updateCustomerProfile,

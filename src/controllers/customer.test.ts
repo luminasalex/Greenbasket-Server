@@ -53,7 +53,9 @@ test('customerController.getProfile returns the session customer profile', async
     return profile;
   }) as unknown as typeof getCustomerProfile;
 
-  const { getProfile: getProfileCtrl } = createCustomerController({ getCustomerProfile: getProfile });
+  const { getProfile: getProfileCtrl } = createCustomerController({
+    getCustomerProfile: getProfile,
+  });
 
   const res = mockResponse();
   await getProfileCtrl(makeRequest(customerProfileId, null), res as unknown as Response);

@@ -37,7 +37,11 @@ function mockResponse(): MockResponse {
 const customerProfileId = new ObjectId();
 const productId = new ObjectId();
 
-function makeRequest(profileId: ObjectId, body: unknown, params: Record<string, string> = {}): Request {
+function makeRequest(
+  profileId: ObjectId,
+  body: unknown,
+  params: Record<string, string> = {}
+): Request {
   return {
     profile: { _id: profileId, role: 'customer' },
     body,

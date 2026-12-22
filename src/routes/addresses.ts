@@ -46,10 +46,6 @@ router.post(
   asyncHandler(addressesController.setDefault)
 );
 
-router.get(
-  '/default',
-  ...requireCustomer,
-  asyncHandler(addressesController.getDefault)
-);
+router.get('/default', ...requireCustomer, asyncHandler(addressesController.getDefault));
 
 export default router;

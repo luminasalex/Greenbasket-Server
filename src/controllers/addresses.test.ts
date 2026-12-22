@@ -38,7 +38,11 @@ function mockResponse(): MockResponse {
 const customerProfileId = new ObjectId();
 const addressId = new ObjectId();
 
-function makeRequest(profileId: ObjectId, body: unknown, params: Record<string, string> = {}): Request {
+function makeRequest(
+  profileId: ObjectId,
+  body: unknown,
+  params: Record<string, string> = {}
+): Request {
   return {
     profile: { _id: profileId, role: 'customer' },
     body,
@@ -78,12 +82,16 @@ test('addressesController.create binds the address to the session customer', asy
 
   const res = mockResponse();
   await createCtrl(
-    makeRequest(customerProfileId, { userId: '000000000000000000000000', label: 'work', isDefault: false }),
+    makeRequest(customerProfileId, {
+      userId: '000000000000000000000000',
+      label: 'work',
+      isDefault: false,
+    }),
     res as unknown as Response
   );
 
   assert.equal(res.statusCode, 201);
-  assert.equal((receivedUserId as ObjectId).toHexString(), customerProfileId.toHexString());
+  assert.equal(String(receivedUserId), customerProfileId.toHexString());
   assert.equal((receivedData as { label: string }).label, 'work');
 });
 
@@ -142,7 +150,9 @@ test('addressesController.setDefault sets an owned address as default', async ()
     return address;
   }) as unknown as typeof setDefaultAddress;
 
-  const { setDefault: setDefaultCtrl } = createAddressesController({ setDefaultAddress: setDefault });
+  const { setDefault: setDefaultCtrl } = createAddressesController({
+    setDefaultAddress: setDefault,
+  });
 
   const res = mockResponse();
   await setDefaultCtrl(
@@ -163,7 +173,9 @@ test('addressesController.getDefault returns the customer default address', asyn
     return address;
   }) as unknown as typeof getDefaultAddress;
 
-  const { getDefault: getDefaultCtrl } = createAddressesController({ getDefaultAddress: getDefault });
+  const { getDefault: getDefaultCtrl } = createAddressesController({
+    getDefaultAddress: getDefault,
+  });
 
   const res = mockResponse();
   await getDefaultCtrl(makeRequest(customerProfileId, null), res as unknown as Response);

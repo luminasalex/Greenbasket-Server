@@ -16,11 +16,13 @@ function customerProfileId(req: Request): ObjectId {
   return profile._id;
 }
 
-export function createOrdersController(services: {
-  cancelOrder?: typeof cancelOrder;
-  getOrderById?: typeof getOrderById;
-  getOrdersByUser?: typeof getOrdersByUser;
-} = {}) {
+export function createOrdersController(
+  services: {
+    cancelOrder?: typeof cancelOrder;
+    getOrderById?: typeof getOrderById;
+    getOrdersByUser?: typeof getOrdersByUser;
+  } = {}
+) {
   const {
     cancelOrder: cancel = cancelOrder,
     getOrderById: getById = getOrderById,

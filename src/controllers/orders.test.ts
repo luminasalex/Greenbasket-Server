@@ -69,7 +69,10 @@ test('ordersController.getOrder returns 404 for an order that does not belong to
   const { getOrder } = createOrdersController({ getOrderById: getById });
 
   const res = mockResponse();
-  await getOrder(makeRequest(customerProfileId, { id: orderId.toHexString() }), res as unknown as Response);
+  await getOrder(
+    makeRequest(customerProfileId, { id: orderId.toHexString() }),
+    res as unknown as Response
+  );
 
   assert.equal(res.statusCode, 404);
   assert.equal((res.body as { success: boolean }).success, false);
@@ -78,7 +81,11 @@ test('ordersController.getOrder returns 404 for an order that does not belong to
 });
 
 test('ordersController.cancelOrder cancels an eligible order', async () => {
-  const cancelled = { success: true, order: { _id: orderId, status: 'cancelled' }, refundedItems: [] };
+  const cancelled = {
+    success: true,
+    order: { _id: orderId, status: 'cancelled' },
+    refundedItems: [],
+  };
   let receivedUserId: unknown = undefined;
   let receivedOrderId: unknown = undefined;
   const cancel = mock.fn(async (orderIdArg: ObjectId | string, userId: ObjectId) => {

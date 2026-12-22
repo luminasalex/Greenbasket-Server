@@ -34,9 +34,8 @@ export interface AuthenticatedRequest extends Request {
  * Must be used before `requireRole` and `requireManagerApproval`.
  */
 export function createAuthenticate(deps: { getAuth: typeof getAuth } = { getAuth }) {
-  return asyncHandler(
-    async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-      const authInstance = deps.getAuth();
+  return asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authInstance = deps.getAuth();
 
     // Convert Express IncomingHttpHeaders to a plain string record.
     const headers: Record<string, string> = {};
@@ -56,8 +55,7 @@ export function createAuthenticate(deps: { getAuth: typeof getAuth } = { getAuth
     (req as AuthenticatedRequest).user = result.user;
     (req as AuthenticatedRequest).session = result.session;
     next();
-  }
-);
+  });
 }
 
 /**

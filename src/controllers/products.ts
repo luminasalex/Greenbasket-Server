@@ -3,10 +3,12 @@ import { sendSuccess, sendError } from '../lib/response.js';
 import { searchProducts, getProductBySlug } from '../services/productService.js';
 import { productSearchQuerySchema } from '../validators/schemas.js';
 
-export function createProductsController(services: {
-  searchProducts?: typeof searchProducts;
-  getProductBySlug?: typeof getProductBySlug;
-} = {}) {
+export function createProductsController(
+  services: {
+    searchProducts?: typeof searchProducts;
+    getProductBySlug?: typeof getProductBySlug;
+  } = {}
+) {
   const {
     searchProducts: search = searchProducts,
     getProductBySlug: getBySlug = getProductBySlug,

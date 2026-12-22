@@ -23,14 +23,16 @@ function customerProfileId(req: Request): ObjectId {
   return profile._id;
 }
 
-export function createAddressesController(services: {
-  createAddress?: typeof createAddress;
-  deleteAddress?: typeof deleteAddress;
-  getDefaultAddress?: typeof getDefaultAddress;
-  getUserAddresses?: typeof getUserAddresses;
-  setDefaultAddress?: typeof setDefaultAddress;
-  updateAddress?: typeof updateAddress;
-} = {}) {
+export function createAddressesController(
+  services: {
+    createAddress?: typeof createAddress;
+    deleteAddress?: typeof deleteAddress;
+    getDefaultAddress?: typeof getDefaultAddress;
+    getUserAddresses?: typeof getUserAddresses;
+    setDefaultAddress?: typeof setDefaultAddress;
+    updateAddress?: typeof updateAddress;
+  } = {}
+) {
   const {
     createAddress: create = createAddress,
     deleteAddress: remove = deleteAddress,

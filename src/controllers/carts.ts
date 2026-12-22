@@ -32,13 +32,15 @@ function customerProfileId(req: Request): ObjectId {
   return profile._id;
 }
 
-export function createCartsController(services: {
-  addItemToCart?: typeof addItemToCart;
-  clearCart?: typeof clearCart;
-  getUserCart?: typeof getUserCart;
-  removeItemFromCart?: typeof removeItemFromCart;
-  updateItemQuantity?: typeof updateItemQuantity;
-} = {}) {
+export function createCartsController(
+  services: {
+    addItemToCart?: typeof addItemToCart;
+    clearCart?: typeof clearCart;
+    getUserCart?: typeof getUserCart;
+    removeItemFromCart?: typeof removeItemFromCart;
+    updateItemQuantity?: typeof updateItemQuantity;
+  } = {}
+) {
   const {
     addItemToCart: add = addItemToCart,
     clearCart: clear = clearCart,

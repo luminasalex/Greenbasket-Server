@@ -61,7 +61,9 @@ test('authenticate attaches user and session on success', async () => {
   const user = { id: 'user_123', email: 'customer@example.com' };
   const session = { id: 'sess_1', userId: 'user_123' };
   const authenticate = createAuthenticate({
-    getAuth: (() => ({ api: { getSession: async () => ({ session, user }) } })) as unknown as typeof getAuth,
+    getAuth: (() => ({
+      api: { getSession: async () => ({ session, user }) },
+    })) as unknown as typeof getAuth,
   });
 
   const req = { headers: {} } as unknown as Request & { user?: unknown; session?: unknown };

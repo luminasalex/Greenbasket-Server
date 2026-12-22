@@ -11,11 +11,7 @@ const router = Router();
  * Customer profile routes are customer-only: a customer reads and updates
  * only their own profile. The user ID comes from the verified session.
  */
-router.get(
-  '/profile',
-  ...requireCustomer,
-  asyncHandler(customerController.getProfile)
-);
+router.get('/profile', ...requireCustomer, asyncHandler(customerController.getProfile));
 
 router.put(
   '/profile',

@@ -21,9 +21,11 @@ function customerProfileId(req: Request): ObjectId {
   return profile._id;
 }
 
-export function createCheckoutController(services: {
-  executeCheckout?: typeof executeCheckout;
-} = {}) {
+export function createCheckoutController(
+  services: {
+    executeCheckout?: typeof executeCheckout;
+  } = {}
+) {
   const { executeCheckout: checkout = executeCheckout } = services;
 
   return {
