@@ -209,9 +209,15 @@ test('Gemini errors and empty responses are safe and never include upstream deta
 });
 
 test('Gemini network timeouts return a safe gateway timeout', async () => {
+  let attempts = 0;
+  const delays: number[] = [];
   const service = createGeminiService({
     env,
+    sleep: async (milliseconds) => {
+      delays.push(milliseconds);
+    },
     fetch: async () => {
+      attempts += 1;
       const error = new Error('timed out with private request details');
       error.name = 'TimeoutError';
       throw error;
@@ -225,4 +231,100 @@ test('Gemini network timeouts return a safe gateway timeout', async () => {
       error.statusCode === 504 &&
       !error.message.includes('private')
   );
+  assert.equal(attempts, 1);
+  assert.equal(delays.length, 0);
+});
+
+test('Gemini retries transient service-unavailable responses and reports persistent outages as 503', async () => {
+  let attempts = 0;
+  const delays: number[] = [];
+  const service = createGeminiService({
+    env,
+    sleep: async (milliseconds) => {
+      delays.push(milliseconds);
+    },
+    fetch: async () => {
+      attempts += 1;
+      return attempts < 4
+        ? new Response('', { status: 503 })
+        : createGeminiResponse('Recovered after a transient outage.');
+    },
+  });
+
+  const result = await service.chat({ messages: [{ role: 'user', text: 'Hello' }] });
+  assert.equal(result.text, 'Recovered after a transient outage.');
+  assert.equal(attempts, 4);
+  assert.equal(delays.length, 3);
+  assert.ok(delays[0]! >= 1_000 && delays[0]! < 1_250);
+  assert.ok(delays[1]! >= 2_000 && delays[1]! < 2_250);
+  assert.ok(delays[2]! >= 4_000 && delays[2]! < 4_250);
+
+  let unavailableAttempts = 0;
+  const unavailableService = createGeminiService({
+    env,
+    sleep: async () => undefined,
+    fetch: async () => {
+      unavailableAttempts += 1;
+      return new Response('', { status: 503 });
+    },
+  });
+  await assert.rejects(
+    unavailableService.chat({ messages: [{ role: 'user', text: 'Hello' }] }),
+    (error: unknown) =>
+      error instanceof ServiceError &&
+      error.statusCode === 503 &&
+      error.message.includes('temporarily unavailable')
+  );
+  assert.equal(unavailableAttempts, 4);
+});
+
+test('Gemini rate limits honor Retry-After and persist with a user-friendly error', async () => {
+  const delays: number[] = [];
+  let attempts = 0;
+  const retryDate = new Date(Date.now() + 60_000).toUTCString();
+  const service = createGeminiService({
+    env,
+    sleep: async (milliseconds) => {
+      delays.push(milliseconds);
+    },
+    fetch: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Response('', { status: 429, headers: { 'retry-after': '2' } });
+      }
+      if (attempts === 2) {
+        return new Response('', { status: 503, headers: { 'retry-after': retryDate } });
+      }
+      return createGeminiResponse('Recovered after rate limiting.');
+    },
+  });
+
+  const result = await service.chat({ messages: [{ role: 'user', text: 'Hello' }] });
+  assert.equal(result.text, 'Recovered after rate limiting.');
+  assert.deepEqual(delays.slice(0, 1), [2_000]);
+  assert.ok(delays[1]! >= 58_000 && delays[1]! <= 60_000);
+
+  const persistentDelays: number[] = [];
+  let persistentAttempts = 0;
+  const persistentService = createGeminiService({
+    env,
+    sleep: async (milliseconds) => {
+      persistentDelays.push(milliseconds);
+    },
+    fetch: async () => {
+      persistentAttempts += 1;
+      return new Response('', { status: 429, headers: { 'retry-after': '0' } });
+    },
+  });
+
+  await assert.rejects(
+    persistentService.chat({ messages: [{ role: 'user', text: 'Hello' }] }),
+    (error: unknown) =>
+      error instanceof ServiceError &&
+      error.statusCode === 503 &&
+      error.message ===
+        'The AI assistant is receiving too many requests right now. Please wait a moment and try again.'
+  );
+  assert.equal(persistentAttempts, 4);
+  assert.deepEqual(persistentDelays, [0, 0, 0]);
 });

@@ -10,9 +10,11 @@ import { ServiceError } from './serviceError.js';
 
 const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_MODEL = 'gemini-3.8-flash';
-const DEFAULT_TIMEOUT_MS = 20_000;
+const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_TOKENS = 1_024;
+const MAX_RETRIES = 3;
+const INITIAL_RETRY_DELAY_MS = 1_000;
 
 export interface GeminiChatMessage {
   role: 'user' | 'assistant';
@@ -117,15 +119,39 @@ function isTimeoutError(error: unknown): boolean {
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 }
 
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+function getRetryDelayMs(attempt: number, retryAfter?: string | null): number {
+  const retryAfterValue = retryAfter?.trim();
+  if (retryAfterValue) {
+    const retryAfterSeconds = Number(retryAfterValue);
+    if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds >= 0) {
+      return retryAfterSeconds * 1_000;
+    }
+
+    const retryAt = Date.parse(retryAfterValue);
+    if (Number.isFinite(retryAt)) {
+      return Math.max(0, retryAt - Date.now());
+    }
+  }
+
+  return INITIAL_RETRY_DELAY_MS * 2 ** attempt + Math.floor(Math.random() * 250);
+}
+
 export function createGeminiService(
   dependencies: {
     env?: NodeJS.ProcessEnv;
     fetch?: FetchGemini;
     timeoutMs?: number;
+    sleep?: (milliseconds: number) => Promise<void>;
   } = {}
 ) {
   const env = dependencies.env ?? process.env;
   const fetcher = dependencies.fetch ?? fetch;
+  const sleep =
+    dependencies.sleep ?? ((milliseconds) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
   const timeoutMs = dependencies.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > MAX_TIMEOUT_MS) {
     throw new Error(`Gemini timeout must be between 1000 and ${MAX_TIMEOUT_MS} milliseconds`);
@@ -154,25 +180,39 @@ export function createGeminiService(
       generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS, temperature: 0.4 },
     };
     const url = `${GEMINI_API_BASE_URL}/${encodeURIComponent(config.model)}:generateContent`;
-    const signal = AbortSignal.timeout(timeoutMs);
+    let response: Response | undefined;
+    let signal: AbortSignal | undefined;
 
-    let response: Response;
-    try {
-      response = await fetcher(url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-goog-api-key': config.apiKey,
-        },
-        body: JSON.stringify(requestBody),
-        signal,
-        redirect: 'error',
-      });
-    } catch (error) {
-      if (isTimeoutError(error)) {
-        throw new ServiceError('Gemini request timed out', 504);
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+      signal = AbortSignal.timeout(timeoutMs);
+      try {
+        response = await fetcher(url, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-goog-api-key': config.apiKey,
+          },
+          body: JSON.stringify(requestBody),
+          signal,
+          redirect: 'error',
+        });
+      } catch (error) {
+        if (isTimeoutError(error)) {
+          throw new ServiceError('Gemini request timed out', 504);
+        }
+        if (attempt === MAX_RETRIES) {
+          throw new ServiceError('Could not reach the Gemini service', 502);
+        }
+        await sleep(getRetryDelayMs(attempt));
+        continue;
       }
-      throw new ServiceError('Could not reach the Gemini service', 502);
+
+      if (!isRetryableStatus(response.status) || attempt === MAX_RETRIES) break;
+      await sleep(getRetryDelayMs(attempt, response.headers.get('retry-after')));
+    }
+
+    if (!response || !signal) {
+      throw new ServiceError('Gemini service request did not complete', 502);
     }
 
     if (!response.ok) {
@@ -183,11 +223,26 @@ export function createGeminiService(
         throw new ServiceError('Configured Gemini model is not available', 503);
       }
       if (response.status === 429) {
-        throw new ServiceError('Gemini service is temporarily rate limited', 503);
+        throw new ServiceError(
+          'The AI assistant is receiving too many requests right now. Please wait a moment and try again.',
+          503
+        );
+      }
+      if (response.status === 503) {
+        throw new ServiceError(
+          'The AI assistant is temporarily unavailable. Please try again in a moment.',
+          503
+        );
       }
       if (response.status === 400) {
         throw new ServiceError(
           'Gemini rejected the request; check the API key, model, and request configuration',
+          503
+        );
+      }
+      if (response.status === 408 || response.status >= 500) {
+        throw new ServiceError(
+          `Gemini service is temporarily unavailable (upstream HTTP ${response.status})`,
           503
         );
       }
