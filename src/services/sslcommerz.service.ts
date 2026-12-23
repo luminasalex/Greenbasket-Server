@@ -91,6 +91,15 @@ export interface SslCommerzStore {
     transactionId: string,
     updatedAt: Date
   ): Promise<boolean>;
+  markPaymentInitiationSucceeded(
+    paymentId: ObjectId,
+    orderId: ObjectId,
+    userId: ObjectId,
+    storeId: ObjectId,
+    transactionId: string,
+    checkoutUrl: string,
+    updatedAt: Date
+  ): Promise<boolean>;
   withTransaction<T>(work: (transaction: SslCommerzTransaction) => Promise<T>): Promise<T>;
 }
 
@@ -180,6 +189,29 @@ function requireCallbackAddress(order: Order, field: string): string {
     throw new ServiceError('Order delivery details are incomplete for payment', 409);
   }
   return value.trim();
+}
+
+function getSandboxCheckoutUrl(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 2048) {
+    throw new ServiceError('SSLCommerz sandbox did not return a valid checkout URL', 502);
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ServiceError('SSLCommerz sandbox did not return a valid checkout URL', 502);
+  }
+  if (
+    url.protocol !== 'https:' ||
+    url.hostname !== 'sandbox.sslcommerz.com' ||
+    (url.port !== '' && url.port !== '443') ||
+    url.username !== '' ||
+    url.password !== '' ||
+    url.hash !== ''
+  ) {
+    throw new ServiceError('SSLCommerz sandbox did not return a valid checkout URL', 502);
+  }
+  return url.toString();
 }
 
 function normalizeAmount(value: string | number | undefined): number | null {
@@ -363,6 +395,37 @@ function createMongoStore(): SslCommerzStore {
       } finally {
         await session.endSession();
       }
+    },
+    async markPaymentInitiationSucceeded(
+      paymentId,
+      orderId,
+      userId,
+      storeId,
+      transactionId,
+      checkoutUrl,
+      updatedAt
+    ) {
+      const result = await payments().updateOne(
+        {
+          _id: paymentId,
+          orderId,
+          userId,
+          storeId,
+          provider: 'sslcommerz',
+          status: 'pending',
+          transactionId,
+        },
+        {
+          $set: {
+            gatewayResponse: {
+              initiation_status: 'SUCCESS',
+              GatewayPageURL: checkoutUrl,
+            },
+            updatedAt,
+          },
+        }
+      );
+      return result.modifiedCount === 1;
     },
     async withTransaction<T>(work: (transaction: SslCommerzTransaction) => Promise<T>) {
       const client = getMongoClient();
@@ -577,7 +640,21 @@ export function createSslCommerzService(
         throw new ServiceError('Pending SSLCommerz payment was not found', 409);
       }
       if (payment.transactionId) {
-        throw new ServiceError('Payment initiation has already been attempted', 409);
+        const savedCheckoutUrl = payment.gatewayResponse?.GatewayPageURL;
+        if (
+          payment.gatewayResponse?.initiation_status === 'SUCCESS' &&
+          typeof savedCheckoutUrl === 'string'
+        ) {
+          return {
+            paymentId: payment._id!,
+            transactionId: payment.transactionId,
+            checkoutUrl: getSandboxCheckoutUrl(savedCheckoutUrl),
+          };
+        }
+        throw new ServiceError(
+          'Payment initiation was already attempted. Check the existing payment status before retrying.',
+          409
+        );
       }
 
       const config = getConfig();
@@ -642,21 +719,26 @@ export function createSslCommerzService(
         );
         throw new ServiceError('SSLCommerz sandbox could not initialize the payment', 502);
       }
-      let checkoutUrl: URL;
-      try {
-        checkoutUrl = new URL(gatewayResponse.GatewayPageURL ?? '');
-      } catch {
-        throw new ServiceError('SSLCommerz sandbox did not return a valid checkout URL', 502);
-      }
-      if (
-        gatewayStatus !== 'SUCCESS' ||
-        checkoutUrl.protocol !== 'https:' ||
-        checkoutUrl.hostname !== 'sandbox.sslcommerz.com'
-      ) {
+      if (gatewayStatus !== 'SUCCESS') {
         throw new ServiceError('SSLCommerz sandbox could not initialize the payment', 502);
       }
 
-      return { paymentId: payment._id!, transactionId, checkoutUrl: checkoutUrl.toString() };
+      const checkoutUrl = getSandboxCheckoutUrl(gatewayResponse.GatewayPageURL);
+      if (
+        !(await store.markPaymentInitiationSucceeded(
+          payment._id!,
+          order._id,
+          userId,
+          order.storeId,
+          transactionId,
+          checkoutUrl,
+          now()
+        ))
+      ) {
+        throw new ServiceError('Payment changed while initiation was processing', 409);
+      }
+
+      return { paymentId: payment._id!, transactionId, checkoutUrl };
     },
 
     validatePayment,

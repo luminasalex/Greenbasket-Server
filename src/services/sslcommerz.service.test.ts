@@ -143,6 +143,35 @@ function createFakeStore(order = createOrder(), payment = createPayment(order)) 
       currentOrder = { ...currentOrder, paymentStatus: 'failed', updatedAt };
       return true;
     },
+    async markPaymentInitiationSucceeded(
+      id,
+      linkedOrderId,
+      ownerId,
+      storeId,
+      transactionId,
+      checkoutUrl,
+      updatedAt
+    ) {
+      if (
+        !id.equals(currentPayment._id!) ||
+        !linkedOrderId.equals(currentOrder._id!) ||
+        !ownerId.equals(currentOrder.userId) ||
+        !storeId.equals(currentOrder.storeId) ||
+        currentPayment.transactionId !== transactionId ||
+        currentPayment.status !== 'pending'
+      ) {
+        return false;
+      }
+      currentPayment = {
+        ...currentPayment,
+        gatewayResponse: {
+          initiation_status: 'SUCCESS',
+          GatewayPageURL: checkoutUrl,
+        },
+        updatedAt,
+      };
+      return true;
+    },
     async withTransaction<T>(work: (transaction: SslCommerzTransaction) => Promise<T>) {
       const transaction: SslCommerzTransaction = {
         async findPaymentByTransactionId(transactionId) {
@@ -260,6 +289,27 @@ test('initiation upgrades a legacy pending USD payment with no transaction to BD
   const body = new URLSearchParams(String(calls[0]?.init?.body));
   assert.equal(body.get('currency'), 'BDT');
   assert.equal(fake.getPayment().currency, 'BDT');
+});
+
+test('repeated initiation reuses the saved sandbox session without another gateway request', async () => {
+  const fake = createFakeStore();
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const service = createSslCommerzService({
+    store: fake.store,
+    ensureCustomer: async () => createProfile(),
+    getConfig: () => config,
+    fetch: createFetcher(
+      { status: 'SUCCESS', GatewayPageURL: 'https://sandbox.sslcommerz.com/pay/session' },
+      calls
+    ),
+    createTransactionId: () => 'GBreusedtransaction',
+  });
+
+  const first = await service.initiatePayment(orderId, userId);
+  const second = await service.initiatePayment(orderId, userId);
+
+  assert.deepEqual(second, first);
+  assert.equal(calls.length, 1);
 });
 
 test('concurrent initiation permits exactly one gateway request for an order', async () => {
