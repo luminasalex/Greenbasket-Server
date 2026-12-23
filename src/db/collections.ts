@@ -5,6 +5,7 @@ import {
   Store,
   Category,
   Product,
+  Banner,
   Cart,
   Order,
   Payment,
@@ -17,6 +18,7 @@ export const COLLECTIONS = {
   stores: 'stores',
   categories: 'categories',
   products: 'products',
+  banners: 'banners',
   carts: 'carts',
   orders: 'orders',
   payments: 'payments',
@@ -54,6 +56,7 @@ export const INDEXES: Record<keyof typeof COLLECTIONS, IndexSpec[]> = {
     { keys: { unit: 1 } },
     { keys: { name: 'text', description: 'text' } },
   ],
+  banners: [{ keys: { isActive: 1, sortOrder: 1, createdAt: 1, _id: 1 } }],
   carts: [{ keys: { userId: 1 }, options: { unique: true } }],
   orders: [
     { keys: { userId: 1 } },
@@ -108,6 +111,8 @@ export const categories = (): Collection<Category> =>
 
 export const products = (): Collection<Product> =>
   getDb().collection<Product>(COLLECTIONS.products);
+
+export const banners = (): Collection<Banner> => getDb().collection<Banner>(COLLECTIONS.banners);
 
 export const carts = (): Collection<Cart> => getDb().collection<Cart>(COLLECTIONS.carts);
 

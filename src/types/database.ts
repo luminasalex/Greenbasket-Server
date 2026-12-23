@@ -98,6 +98,17 @@ export interface Product {
   updatedAt: Date;
 }
 
+export interface Banner {
+  _id?: ObjectId;
+  imageUrl: ImageUrl;
+  redirectUrl: string;
+  altText: string;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface CartItem {
   productId: ObjectId; // -> products._id
   quantity: number;

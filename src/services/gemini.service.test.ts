@@ -58,6 +58,8 @@ test('chat calls the official Gemini endpoint with server-side credentials and t
   assert.deepEqual(result, {
     text: 'Try adding apples to your list.',
     model: 'gemini-3.8-flash-test',
+    source: 'gemini',
+    fallbackReason: null,
   });
 });
 
@@ -233,6 +235,33 @@ test('Gemini network timeouts return a safe gateway timeout', async () => {
   );
   assert.equal(attempts, 1);
   assert.equal(delays.length, 0);
+});
+
+test('Gemini network failures use bounded retries and retain a private technical cause', async () => {
+  let attempts = 0;
+  const delays: number[] = [];
+  const networkError = new Error('socket closed with private transport details');
+  const service = createGeminiService({
+    env,
+    sleep: async (milliseconds) => {
+      delays.push(milliseconds);
+    },
+    fetch: async () => {
+      attempts += 1;
+      throw networkError;
+    },
+  });
+
+  await assert.rejects(
+    service.chat({ messages: [{ role: 'user', text: 'Hello' }] }),
+    (error: unknown) =>
+      error instanceof ServiceError &&
+      error.statusCode === 502 &&
+      error.technicalCause === networkError &&
+      !error.message.includes('private')
+  );
+  assert.equal(attempts, 4);
+  assert.equal(delays.length, 3);
 });
 
 test('Gemini retries transient service-unavailable responses and reports persistent outages as 503', async () => {

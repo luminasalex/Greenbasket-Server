@@ -844,6 +844,30 @@ export const adminRecordIdParamsSchema = z.object({
   id: ObjectIdSchema,
 });
 
+function isHttpRedirectUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && !!url.hostname;
+  } catch {
+    return false;
+  }
+}
+
+export const bannerBodySchema = z
+  .object({
+    imageUrl: ImageUrlSchema,
+    redirectUrl: z
+      .string({ error: 'Redirect URL is required' })
+      .trim()
+      .min(1)
+      .max(2_048)
+      .refine(isHttpRedirectUrl, 'Redirect URL must use http:// or https://'),
+    altText: z.string().trim().min(1).max(160),
+    sortOrder: z.number().int().min(0).max(999),
+    isActive: z.boolean(),
+  })
+  .strict();
+
 export const adminManagerApprovalBodySchema = z
   .object({
     isApproved: z.boolean(),

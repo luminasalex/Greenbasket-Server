@@ -54,6 +54,14 @@ own active store; the manager must be active and approved. Customer overview
 and order endpoints are scoped to the authenticated customer and support
 paginated recent orders.
 
+### Homepage slider banners
+
+`GET /api/banners` returns active banners ordered by display order. Admin-only
+banner management is available under `/api/admin/banners` (list, create,
+update, and delete). Image and click-through URLs must use HTTP or HTTPS.
+Run `npm run db:ensure-indexes` after deployment to apply the banner listing
+index.
+
 ### Scripts
 
 | Script                      | Description                       |

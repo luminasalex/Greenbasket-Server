@@ -111,12 +111,26 @@ test('admin router guards every listing and mutation with session authentication
 
   assert.deepEqual(
     registered.map((route) => route.path),
-    ['/users', '/users/:id/approve', '/users/:id/activate', '/payments', '/payments/:id']
+    [
+      '/users',
+      '/users/:id/approve',
+      '/users/:id/activate',
+      '/payments',
+      '/payments/:id',
+      '/banners',
+      '/banners',
+      '/banners/:id',
+      '/banners/:id',
+    ]
   );
 
   for (const route of registered) {
     assert.equal(route.stack[0]?.handle, authenticate);
     assert.equal(route.stack[1]?.handle, adminAuthorization[1]);
-    assert.equal(route.stack.length, 4);
+    assert.ok(route.stack.length >= 3);
   }
+  assert.equal(registered[5]?.stack.length, 3);
+  assert.equal(registered[6]?.stack.length, 4);
+  assert.equal(registered[7]?.stack.length, 4);
+  assert.equal(registered[8]?.stack.length, 4);
 });

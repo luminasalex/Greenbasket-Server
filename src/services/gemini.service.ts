@@ -61,7 +61,17 @@ export interface GeminiUnitGuidanceRequest {
 export interface GeminiServiceResponse {
   text: string;
   model: string;
+  source: 'gemini' | 'fallback';
+  fallbackReason: GeminiFallbackReason | null;
 }
+
+export type GeminiFallbackReason =
+  | 'rate_limit'
+  | 'service_unavailable'
+  | 'timeout'
+  | 'no_information'
+  | 'incomplete_response'
+  | 'unknown_information';
 
 export interface GeminiConfig {
   apiKey: string;
@@ -198,10 +208,10 @@ export function createGeminiService(
         });
       } catch (error) {
         if (isTimeoutError(error)) {
-          throw new ServiceError('Gemini request timed out', 504);
+          throw new ServiceError('Gemini request timed out', 504, error);
         }
         if (attempt === MAX_RETRIES) {
-          throw new ServiceError('Could not reach the Gemini service', 502);
+          throw new ServiceError('Could not reach the Gemini service', 502, error);
         }
         await sleep(getRetryDelayMs(attempt));
         continue;
@@ -252,11 +262,11 @@ export function createGeminiService(
     let body: unknown;
     try {
       body = await response.json();
-    } catch {
+    } catch (error) {
       if (signal.aborted) {
-        throw new ServiceError('Gemini request timed out', 504);
+        throw new ServiceError('Gemini request timed out', 504, error);
       }
-      throw new ServiceError('Gemini service returned an invalid response', 502);
+      throw new ServiceError('Gemini service returned an invalid response', 502, error);
     }
     const parsedBody = geminiResponseSchema.safeParse(body);
     if (!parsedBody.success) {
@@ -273,7 +283,12 @@ export function createGeminiService(
       throw new ServiceError('Gemini could not provide a response for this request', 422);
     }
 
-    return { text, model: parsedBody.data.modelVersion ?? config.model };
+    return {
+      text,
+      model: parsedBody.data.modelVersion ?? config.model,
+      source: 'gemini',
+      fallbackReason: null,
+    };
   }
 
   return {

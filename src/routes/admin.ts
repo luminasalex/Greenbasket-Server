@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { adminController } from '../controllers/admin.js';
+import { bannerController } from '../controllers/banners.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { authenticate } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
@@ -10,6 +11,7 @@ import {
   adminRecordIdParamsSchema,
   adminUserActiveBodySchema,
   adminUserListQuerySchema,
+  bannerBodySchema,
 } from '../validators/schemas.js';
 
 const router = Router();
@@ -44,6 +46,29 @@ router.get(
   ...adminAuthorization,
   validate({ params: adminRecordIdParamsSchema }),
   asyncHandler(adminController.getPayment)
+);
+router.get(
+  '/banners',
+  ...adminAuthorization,
+  asyncHandler(bannerController.listAll)
+);
+router.post(
+  '/banners',
+  ...adminAuthorization,
+  validate({ body: bannerBodySchema }),
+  asyncHandler(bannerController.create)
+);
+router.patch(
+  '/banners/:id',
+  ...adminAuthorization,
+  validate({ params: adminRecordIdParamsSchema, body: bannerBodySchema }),
+  asyncHandler(bannerController.update)
+);
+router.delete(
+  '/banners/:id',
+  ...adminAuthorization,
+  validate({ params: adminRecordIdParamsSchema }),
+  asyncHandler(bannerController.remove)
 );
 
 export default router;
