@@ -3,7 +3,14 @@ import mongoSanitize from 'express-mongo-sanitize';
 import { securityMiddleware } from './middleware/security.js';
 import { corsMiddleware } from './middleware/cors.js';
 import { requestLogger } from './middleware/logging.js';
-import { isDatabaseConnected, verifyConnection } from './config/db.js';
+import {
+  connectToDatabase,
+  getDatabase,
+  isDatabaseConnected,
+  verifyConnection,
+} from './config/db.js';
+import { validateProductionEnvironment } from './config/productionEnvironment.js';
+import { createAuth, setAuthInstance, toNodeHandler } from './auth/better-auth.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import storesRoutes from './routes/stores.js';
 import categoriesRoutes from './routes/categories.js';
@@ -38,10 +45,17 @@ export function createApp(authHandler: RequestHandler) {
 
   app.get('/api/health', async (_req, res) => {
     const databaseConnected = isDatabaseConnected();
+    if (!databaseConnected) {
+      res.status(503).json({
+        success: false,
+        message: 'Database connection is not established',
+        database: 'disconnected',
+      });
+      return;
+    }
+
     try {
-      if (databaseConnected) {
-        await verifyConnection();
-      }
+      await verifyConnection();
       res.json({
         success: true,
         message: 'Server and database are healthy',
@@ -87,3 +101,72 @@ export function createApp(authHandler: RequestHandler) {
 
   return app;
 }
+
+let serverlessAuthPromise: Promise<RequestHandler> | null = null;
+
+function ensureServerlessInitialized(): Promise<RequestHandler> {
+  if (!serverlessAuthPromise) {
+    serverlessAuthPromise = (async () => {
+      validateProductionEnvironment();
+
+      const mongoUri = process.env.MONGODB_URI;
+      if (!mongoUri || !/^mongodb(?:\+srv)?:\/\//.test(mongoUri)) {
+        throw new Error('MONGODB_URI must be set and start with mongodb:// or mongodb+srv://');
+      }
+
+      await connectToDatabase(mongoUri, process.env.MONGODB_DB_NAME || 'greenbasket');
+      await verifyConnection();
+
+      const auth = createAuth(getDatabase());
+      setAuthInstance(auth);
+      return toNodeHandler(auth);
+    })().catch((error: unknown) => {
+      // Allow subsequent requests to retry after transient errors or fixed configuration.
+      serverlessAuthPromise = null;
+      throw error;
+    });
+  }
+
+  return serverlessAuthPromise;
+}
+
+const lazyAuthHandler: RequestHandler = (req, res, next) => {
+  void ensureServerlessInitialized()
+    .then((authHandler) => authHandler(req, res, next))
+    .catch(next);
+};
+
+// Default Express app export required by Vercel's Express runtime (src/app.ts).
+const app = express();
+
+app.use((req, res, next) => {
+  if (req.path === '/') {
+    next();
+    return;
+  }
+
+  if (req.path === '/api/health') {
+    void ensureServerlessInitialized()
+      .then(() => next())
+      .catch(() => next());
+    return;
+  }
+
+  void ensureServerlessInitialized()
+    .then(() => next())
+    .catch((error: unknown) => {
+      console.error('Serverless initialization failed:', error);
+      res.status(503).json({
+        success: false,
+        error: 'Service unavailable',
+        message:
+          process.env.NODE_ENV === 'development' && error instanceof Error
+            ? error.message
+            : 'Unable to initialize server dependencies',
+      });
+    });
+});
+
+app.use(createApp(lazyAuthHandler));
+
+export default app;

@@ -36,14 +36,19 @@ export const errorHandler = (
     return;
   }
 
-  // MongoDB database connection errors
+  // MongoDB database connection / offline errors
   const mongoErrorNames = [
     'MongoNetworkError',
     'MongoServerSelectionError',
     'MongoConnectionError',
     'MongoTimeoutError',
   ];
-  if (mongoErrorNames.includes(err.name)) {
+  const isOfflineError =
+    mongoErrorNames.includes(err.name) ||
+    err.message.includes('Database not connected') ||
+    err.message.includes('MongoDB client not connected') ||
+    err.message.includes('Auth not initialized');
+  if (isOfflineError) {
     res.status(503).json({
       success: false,
       error: 'Database connection error',
