@@ -38,7 +38,7 @@ export class StoreRepository extends BaseRepository<Store> {
           slug,
           ownerId,
           isActive: true,
-          acceptsCod: false,
+          acceptsCod: true,
           createdAt: now,
           updatedAt: now,
         },

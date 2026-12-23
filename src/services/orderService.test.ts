@@ -11,7 +11,7 @@ import {
   getCodCancellationUpdates,
   normalizeOrderItems,
   normalizeRefundItems,
-  validateCodStoreEligibility,
+  validateCodStoreAvailability,
 } from './orderService.js';
 
 function createProduct(
@@ -62,32 +62,21 @@ test('COD creates one pending unpaid payment record for the order', () => {
   );
 });
 
-test('COD rejects inactive or COD-ineligible stores', () => {
+test('COD is available for active stores regardless of legacy acceptsCod values', () => {
   assert.doesNotThrow(() =>
-    validateCodStoreEligibility({
-      name: 'Eligible Store',
-      isActive: true,
-      acceptsCod: true,
-    })
+    validateCodStoreAvailability({ isActive: true })
   );
   assert.throws(
     () =>
-      validateCodStoreEligibility({
-        name: 'Closed Store',
-        isActive: false,
-        acceptsCod: true,
-      }),
+      validateCodStoreAvailability({ isActive: false }),
     (error: unknown) => error instanceof ServiceError && error.statusCode === 409
   );
-  assert.throws(
-    () =>
-      validateCodStoreEligibility({
-        name: 'Online-only Store',
-        isActive: true,
-        acceptsCod: false,
-      }),
-    (error: unknown) => error instanceof ServiceError && error.statusCode === 400
-  );
+  const legacyStore = {
+    name: 'Previously COD-disabled Store',
+    isActive: true,
+    acceptsCod: false,
+  };
+  assert.doesNotThrow(() => validateCodStoreAvailability(legacyStore));
 });
 
 test('COD cancellation remains unpaid and duplicate COD payments are constrained', () => {

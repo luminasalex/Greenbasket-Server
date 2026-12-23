@@ -41,14 +41,11 @@ export interface StoreOrderGroup {
   items: OrderLine[];
 }
 
-export function validateCodStoreEligibility(
-  store: Pick<Store, 'name' | 'isActive' | 'acceptsCod'> | null
+export function validateCodStoreAvailability(
+  store: Pick<Store, 'isActive'> | null
 ): void {
   if (!store || !store.isActive) {
     throw new ServiceError('A store in this cart is no longer active', 409);
-  }
-  if (!store.acceptsCod) {
-    throw new ServiceError(`${store.name} does not accept cash on delivery`, 400);
   }
 }
 
@@ -293,7 +290,7 @@ export async function placeOrderTransaction(
     for (const group of itemsByStore.values()) {
       const store = activeStoresById.get(group.storeId.toHexString());
       if (paymentProvider === 'cod') {
-        validateCodStoreEligibility(store ?? null);
+        validateCodStoreAvailability(store ?? null);
       }
     }
 

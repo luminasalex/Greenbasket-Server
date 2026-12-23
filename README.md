@@ -2,6 +2,21 @@
 
 Express.js backend for the GreenBasket online grocery marketplace.
 
+## Live Deployment
+
+- Client: Not deployed.
+- Server API: Not deployed.
+
+## Features
+
+- Better Auth session authentication and role-based API authorization.
+- MongoDB-backed product discovery, category/store information, carts, and profiles.
+- Admin product catalog and homepage banner APIs; approved managers are restricted to their own store.
+- Checkout supports Cash on Delivery (COD) and SSLCommerz sandbox payment.
+- Only unpaid SSLCommerz orders expire after one hour; COD is collected at delivery.
+- Gemini integration keeps credentials server-side, retries temporary 429/503 responses with bounded backoff, and returns marked user-friendly fallbacks.
+- Input validation, safe API response envelopes, and centralized error handling.
+
 ## Tech Stack
 
 - Node.js 22 LTS
@@ -10,6 +25,20 @@ Express.js backend for the GreenBasket online grocery marketplace.
 - MongoDB Atlas (native `mongodb` driver — no Mongoose/ODM)
 - Better Auth (authentication)
 - Zod (validation)
+
+## npm Packages
+
+### Dependencies
+
+`@better-auth/mongo-adapter`, `better-auth`, `cors`, `express`,
+`express-mongo-sanitize`, `express-rate-limit`, `helmet`, `mongodb`, `morgan`,
+`zod`.
+
+### Development dependencies
+
+`@types/cors`, `@types/express`, `@types/morgan`, `@types/node`, `eslint`,
+`eslint-config-prettier`, `nodemon`, `prettier`, `tsx`, `typescript`,
+`typescript-eslint`.
 
 ## Getting Started
 
@@ -47,12 +76,13 @@ active-attempt uniqueness index.
 
 ### Payment confirmation and unpaid orders
 
-Checkout accepts SSLCommerz only. A verified successful payment automatically
-moves an order to `confirmed`; managers cannot advance unpaid orders. Active
-orders that remain unpaid for one hour are cancelled by the server's periodic
-expiry job, pending payment attempts are failed, and reserved inventory is
-restored. COD is unavailable at checkout. Run `npm run db:ensure-indexes` after
-deployment to apply the unpaid-order expiry index.
+Checkout accepts COD or SSLCommerz. A verified successful online payment
+automatically moves an order to `confirmed`; managers cannot advance unpaid
+online orders. Active SSLCommerz orders that remain unpaid for one hour are
+cancelled by the server's periodic expiry job, pending payment attempts are
+failed, and reserved inventory is restored. COD orders are not auto-cancelled
+by this online-payment expiry job, and cash is recorded at delivery. Run
+`npm run db:ensure-indexes` after deployment to apply the unpaid-order expiry index.
 
 ### Dashboard APIs
 
@@ -80,6 +110,7 @@ index.
 | `npm start`                 | Start production server           |
 | `npm run lint`              | Run ESLint                        |
 | `npm run type-check`        | Run TypeScript type checking      |
+| `npm test`                  | Run server unit tests             |
 | `npm run db:ensure-indexes` | Create MongoDB collection indexes |
 
 ### Project Structure
