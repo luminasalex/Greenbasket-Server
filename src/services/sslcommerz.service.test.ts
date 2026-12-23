@@ -160,6 +160,9 @@ function createFakeStore(order = createOrder(), payment = createPayment(order)) 
             updatedAt,
           };
           currentOrder = { ...currentOrder, paymentStatus: 'paid', updatedAt };
+          if (currentOrder.status === 'pending') {
+            currentOrder = { ...currentOrder, status: 'confirmed' };
+          }
           return true;
         },
       };
@@ -418,6 +421,7 @@ test('IPN validates the transaction with sandbox and applies payment and order u
   assert.equal(duplicate.status, 'already_processed');
   assert.equal(assignedFake.getPayment().status, 'paid');
   assert.equal(assignedFake.getOrder().paymentStatus, 'paid');
+  assert.equal(assignedFake.getOrder().status, 'confirmed');
   assert.equal(calls.length, 2);
   assert.match(calls[0]!.url, /^https:\/\/sandbox\.sslcommerz\.com\/validator\//);
 });

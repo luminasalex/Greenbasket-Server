@@ -220,6 +220,9 @@ export function createManagerOrderService(
         }
 
         const isCancellation = nextStatus === 'cancelled';
+        if (!isCancellation && order.paymentStatus !== 'paid') {
+          throw new ServiceError('Order payment must be completed before status can advance', 409);
+        }
         if (isCancellation) {
           if (!cancellableStatuses.includes(order.status)) {
             throw new ServiceError('Order cannot be cancelled after dispatch', 409);

@@ -316,18 +316,32 @@ test('order statuses follow the required sequence and reject repeated or skipped
   );
 });
 
-test('COD delivery atomically marks both the order and its payment paid', async () => {
+test('manager cannot confirm an unpaid order', async () => {
+  const order = makeOrder(new ObjectId(), {
+    paymentProvider: 'sslcommerz',
+    paymentStatus: 'pending',
+  });
+  const harness = createHarness({ orders: [order] });
+
+  await assert.rejects(
+    harness.service.updateStatus(harness.managerId, order._id!, 'confirmed'),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 409
+  );
+  assert.equal(harness.orderRecords[0]!.status, 'pending');
+});
+
+test('manager cannot advance a COD order while its payment is pending', async () => {
   const order = makeOrder(new ObjectId(), { status: 'out_for_delivery' });
   const payment = makePayment(order);
   const harness = createHarness({ orders: [order], payments: [payment] });
 
-  const updated = await harness.service.updateStatus(harness.managerId, order._id!, 'delivered');
-
-  assert.equal(updated.status, 'delivered');
-  assert.equal(updated.paymentStatus, 'paid');
-  assert.equal(harness.paymentRecords.length, 1);
-  assert.equal(harness.paymentRecords[0].status, 'paid');
-  assert.equal(harness.paymentRecords[0].updatedAt.toISOString(), updated.updatedAt.toISOString());
+  await assert.rejects(
+    harness.service.updateStatus(harness.managerId, order._id!, 'delivered'),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 409
+  );
+  assert.equal(harness.orderRecords[0].status, 'out_for_delivery');
+  assert.equal(harness.orderRecords[0].paymentStatus, 'pending');
+  assert.equal(harness.paymentRecords[0].status, 'pending');
 });
 
 test('COD cancellation fails the pending payment and restores stock transactionally', async () => {

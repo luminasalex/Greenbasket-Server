@@ -45,6 +45,15 @@ environment-configured for a future sandbox integration. Run
 `npm run db:ensure-indexes` against the configured database to apply the
 active-attempt uniqueness index.
 
+### Payment confirmation and unpaid orders
+
+Checkout accepts SSLCommerz only. A verified successful payment automatically
+moves an order to `confirmed`; managers cannot advance unpaid orders. Active
+orders that remain unpaid for one hour are cancelled by the server's periodic
+expiry job, pending payment attempts are failed, and reserved inventory is
+restored. COD is unavailable at checkout. Run `npm run db:ensure-indexes` after
+deployment to apply the unpaid-order expiry index.
+
 ### Dashboard APIs
 
 Dashboard endpoints are mounted under `/api/dashboard`. Admin endpoints

@@ -727,7 +727,7 @@ export type CartItemParams = z.infer<typeof cartItemParamsSchema>;
 // ---------------------------------------------------------------------------
 
 export const checkoutSchema = z.object({
-  paymentProvider: PaymentProviderSchema,
+  paymentProvider: z.literal('sslcommerz'),
   addressId: ObjectIdSchema,
 });
 

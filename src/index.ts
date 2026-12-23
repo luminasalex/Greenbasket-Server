@@ -3,6 +3,7 @@ import { connectToDatabase, closeDatabase, verifyConnection, getDatabase } from 
 import { validateProductionEnvironment } from './config/productionEnvironment.js';
 import { createApp } from './app.js';
 import { createAuth, setAuthInstance, toNodeHandler } from './auth/better-auth.js';
+import { unpaidOrderExpiryService } from './services/unpaidOrderExpiryService.js';
 
 const PORT = Number(process.env.PORT) || 4000;
 
@@ -26,6 +27,29 @@ async function start() {
 
     const app = createApp(toNodeHandler(authInstance));
     const server = createServer(app);
+    let orderExpiryTimer: NodeJS.Timeout | null = null;
+    let orderExpiryRun: Promise<void> | null = null;
+    const runOrderExpiry = () => {
+      if (orderExpiryRun) return;
+      orderExpiryRun = unpaidOrderExpiryService
+        .expireUnpaidOrders()
+        .then((cancelledCount) => {
+          if (cancelledCount > 0) {
+            console.info(
+              `Automatically cancelled ${cancelledCount} unpaid order(s) past the one-hour payment deadline`
+            );
+          }
+        })
+        .catch((error: unknown) => {
+          console.error('Unpaid order expiry job failed', error);
+        })
+        .finally(() => {
+          orderExpiryRun = null;
+        });
+    };
+    runOrderExpiry();
+    orderExpiryTimer = setInterval(runOrderExpiry, 60_000);
+    orderExpiryTimer.unref();
 
     server.on('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'EADDRINUSE') {
@@ -47,6 +71,8 @@ async function start() {
     // Graceful shutdown
     const shutdown = async (signal: string) => {
       console.log(`Received ${signal}, shutting down gracefully...`);
+      if (orderExpiryTimer) clearInterval(orderExpiryTimer);
+      if (orderExpiryRun) await orderExpiryRun;
       await closeDatabase();
       server.close(() => {
         console.log('Server closed');

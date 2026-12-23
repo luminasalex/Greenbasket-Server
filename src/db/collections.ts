@@ -63,6 +63,7 @@ export const INDEXES: Record<keyof typeof COLLECTIONS, IndexSpec[]> = {
     { keys: { storeId: 1 } },
     { keys: { status: 1 } },
     { keys: { paymentStatus: 1 } },
+    { keys: { paymentStatus: 1, createdAt: 1, status: 1 } },
   ],
   payments: [
     { keys: { transactionId: 1 }, options: { unique: true, sparse: true } },

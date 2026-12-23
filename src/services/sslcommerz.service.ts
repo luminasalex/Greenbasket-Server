@@ -376,6 +376,18 @@ function createMongoStore(): SslCommerzStore {
             payments().findOne({ transactionId, provider: 'sslcommerz' }, { session }),
           markPaymentPaid: async (payment, validated, updatedAt) => {
             if (!payment._id) return false;
+            const order = await orders().findOne(
+              {
+                _id: payment.orderId,
+                paymentId: payment._id,
+                paymentProvider: 'sslcommerz',
+                paymentStatus: 'pending',
+                status: { $nin: ['cancelled', 'delivered'] },
+              },
+              { session }
+            );
+            if (!order) return false;
+
             const gatewayResponse: Record<string, unknown> = {
               status: validated.status,
               tran_id: validated.transactionId,
@@ -421,8 +433,15 @@ function createMongoStore(): SslCommerzStore {
                 paymentId: payment._id,
                 paymentProvider: 'sslcommerz',
                 paymentStatus: 'pending',
+                status: order.status,
               },
-              { $set: { paymentStatus: 'paid', updatedAt } },
+              {
+                $set: {
+                  paymentStatus: 'paid',
+                  ...(order.status === 'pending' ? { status: 'confirmed' } : {}),
+                  updatedAt,
+                },
+              },
               { session }
             );
             return orderUpdate.matchedCount === 1;
