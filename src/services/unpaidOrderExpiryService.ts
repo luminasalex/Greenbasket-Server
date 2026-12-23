@@ -30,6 +30,7 @@ function createMongoTransaction(session: ClientSession): UnpaidOrderExpiryTransa
       orders().findOne(
         {
           _id: orderId,
+          paymentProvider: 'sslcommerz',
           createdAt: { $lte: cutoff },
           paymentStatus: { $ne: 'paid' },
           status: { $nin: ['cancelled', 'delivered'] },
@@ -44,6 +45,7 @@ function createMongoTransaction(session: ClientSession): UnpaidOrderExpiryTransa
       const result = await orders().updateOne(
         {
           _id: order._id,
+          paymentProvider: 'sslcommerz',
           storeId: order.storeId,
           status: order.status,
           paymentStatus: order.paymentStatus,
@@ -68,7 +70,7 @@ function createMongoTransaction(session: ClientSession): UnpaidOrderExpiryTransa
           orderId: order._id,
           userId: order.userId,
           storeId: order.storeId,
-          provider: order.paymentProvider,
+          provider: 'sslcommerz',
           status: 'pending',
         },
         { $set: { status: 'failed', updatedAt } },
@@ -95,6 +97,7 @@ function createMongoStore(): UnpaidOrderExpiryStore {
     async findExpiredOrderIds(cutoff, limit) {
       const expiredOrders = await orders()
         .find({
+          paymentProvider: 'sslcommerz',
           createdAt: { $lte: cutoff },
           paymentStatus: { $ne: 'paid' },
           status: { $nin: ['cancelled', 'delivered'] },

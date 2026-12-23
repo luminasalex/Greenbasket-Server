@@ -8,6 +8,7 @@ export interface ProductSearchFilters {
   page?: number;
   limit?: number;
   search?: string;
+  sortBy?: 'newest' | 'price-low' | 'price-high' | 'name';
   minPrice?: number;
   maxPrice?: number;
   minStock?: number;
@@ -130,11 +131,19 @@ export async function searchProducts(filters: ProductSearchFilters = {}): Promis
   }
 
   const total = await products().countDocuments(filter);
+  const sort =
+    filters.sortBy === 'price-low'
+      ? { price: 1 as const, _id: 1 as const }
+      : filters.sortBy === 'price-high'
+        ? { price: -1 as const, _id: 1 as const }
+        : filters.sortBy === 'name'
+          ? { name: 1 as const, _id: 1 as const }
+          : { createdAt: -1 as const, _id: -1 as const };
   const productList = await products()
     .find(filter)
     .skip(skip)
     .limit(limit)
-    .sort({ createdAt: -1, _id: -1 })
+    .sort(sort)
     .toArray();
 
   return {

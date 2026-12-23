@@ -19,6 +19,7 @@ import adminRoutes from './routes/admin.js';
 import managerRoutes from './routes/manager.js';
 import aiRoutes from './routes/ai.js';
 import bannersRoutes from './routes/banners.js';
+import profileRoutes from './routes/profile.js';
 
 export function createApp(authHandler: RequestHandler) {
   const app = express();
@@ -75,6 +76,7 @@ export function createApp(authHandler: RequestHandler) {
   app.use('/api/addresses', addressesRoutes);
   app.use('/api/checkout', checkoutRoutes);
   app.use('/api/customer', customerRoutes);
+  app.use('/api/profile', profileRoutes);
   app.use('/api/dashboard', dashboardRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/manager', managerRoutes);

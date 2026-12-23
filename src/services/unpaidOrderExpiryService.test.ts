@@ -64,6 +64,7 @@ function makeStore(options: {
         .filter(
           (order) =>
             order.createdAt <= cutoff &&
+            order.paymentProvider === 'sslcommerz' &&
             order.paymentStatus !== 'paid' &&
             !['cancelled', 'delivered'].includes(order.status),
         )
@@ -80,6 +81,7 @@ function makeStore(options: {
               (order) =>
                 order._id?.equals(orderId) &&
                 order.createdAt <= cutoff &&
+                order.paymentProvider === 'sslcommerz' &&
                 order.paymentStatus !== 'paid' &&
                 !['cancelled', 'delivered'].includes(order.status),
             ) ?? null
@@ -123,7 +125,7 @@ function makeStore(options: {
   };
 }
 
-test('cancels expired unpaid orders for all providers, fails payments, and restores stock', async () => {
+test('cancels expired unpaid online orders, preserves COD orders, and restores online stock', async () => {
   const onlineProductId = new ObjectId();
   const codProductId = new ObjectId();
   const onlineOrder = makeOrder(onlineProductId, {
@@ -153,19 +155,19 @@ test('cancels expired unpaid orders for all providers, fails payments, and resto
     now: () => now,
   });
 
-  assert.equal(await service.expireUnpaidOrders(), 2);
+  assert.equal(await service.expireUnpaidOrders(), 1);
   assert.equal(onlineOrder.status, 'cancelled');
   assert.equal(onlineOrder.paymentStatus, 'failed');
-  assert.equal(codOrder.status, 'cancelled');
-  assert.equal(codOrder.paymentStatus, 'failed');
+  assert.equal(codOrder.status, 'out_for_delivery');
+  assert.equal(codOrder.paymentStatus, 'pending');
   assert.equal(payments[0]!.status, 'failed');
-  assert.equal(payments[1]!.status, 'failed');
+  assert.equal(payments[1]!.status, 'pending');
   assert.equal(recentOrder.status, 'pending');
   assert.equal(paidOrder.status, 'pending');
   assert.equal(cancelledOrder.status, 'cancelled');
   assert.equal(deliveredOrder.status, 'delivered');
   assert.equal(stocks.get(onlineProductId.toHexString()), 13);
-  assert.equal(stocks.get(codProductId.toHexString()), 5);
+  assert.equal(stocks.get(codProductId.toHexString()), 3);
 });
 
 test('rechecks payment state inside the transaction before expiring an order', async () => {

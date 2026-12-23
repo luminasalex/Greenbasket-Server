@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { adminController } from '../controllers/admin.js';
+import { adminProductsController } from '../controllers/adminProducts.js';
 import { bannerController } from '../controllers/banners.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { authenticate } from '../middleware/auth.js';
@@ -8,10 +9,14 @@ import { validate } from '../middleware/validate.js';
 import {
   adminManagerApprovalBodySchema,
   adminPaymentListQuerySchema,
+  adminProductIdParamsSchema,
+  adminProductListQuerySchema,
+  adminProductUpdateSchema,
   adminRecordIdParamsSchema,
   adminUserActiveBodySchema,
   adminUserListQuerySchema,
   bannerBodySchema,
+  productSchema,
 } from '../validators/schemas.js';
 
 const router = Router();
@@ -34,6 +39,30 @@ router.patch(
   ...adminAuthorization,
   validate({ params: adminRecordIdParamsSchema, body: adminUserActiveBodySchema }),
   asyncHandler(adminController.setUserActive)
+);
+router.get(
+  '/products',
+  ...adminAuthorization,
+  validate({ query: adminProductListQuerySchema }),
+  asyncHandler(adminProductsController.list)
+);
+router.post(
+  '/products',
+  ...adminAuthorization,
+  validate({ body: productSchema }),
+  asyncHandler(adminProductsController.create)
+);
+router.put(
+  '/products/:id',
+  ...adminAuthorization,
+  validate({ params: adminProductIdParamsSchema, body: adminProductUpdateSchema }),
+  asyncHandler(adminProductsController.update)
+);
+router.delete(
+  '/products/:id',
+  ...adminAuthorization,
+  validate({ params: adminProductIdParamsSchema }),
+  asyncHandler(adminProductsController.remove)
 );
 router.get(
   '/payments',

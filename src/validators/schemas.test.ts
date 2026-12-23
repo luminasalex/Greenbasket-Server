@@ -357,10 +357,10 @@ test('cartItemSchema rejects NaN priceAtAdd', () => {
   assert.equal(isValid(updateCartItemSchema, { quantity: Number.MAX_SAFE_INTEGER + 1 }), false);
 });
 
-test('checkoutSchema requires SSLCommerz and a valid addressId', () => {
+test('checkoutSchema accepts COD or SSLCommerz with a valid addressId', () => {
   assert.equal(
     isValid(checkoutSchema, { paymentProvider: 'cod', addressId: '000000000000000000000000' }),
-    false
+    true
   );
   assert.equal(
     isValid(checkoutSchema, {

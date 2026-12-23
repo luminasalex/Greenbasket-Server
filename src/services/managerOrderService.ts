@@ -220,7 +220,13 @@ export function createManagerOrderService(
         }
 
         const isCancellation = nextStatus === 'cancelled';
-        if (!isCancellation && order.paymentStatus !== 'paid') {
+        const canAdvanceWithoutOnlinePayment =
+          order.paymentProvider === 'cod' && order.paymentStatus === 'pending';
+        if (
+          !isCancellation &&
+          order.paymentStatus !== 'paid' &&
+          !canAdvanceWithoutOnlinePayment
+        ) {
           throw new ServiceError('Order payment must be completed before status can advance', 409);
         }
         if (isCancellation) {
