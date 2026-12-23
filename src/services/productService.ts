@@ -1,4 +1,4 @@
-import { ClientSession, Filter, ObjectId } from 'mongodb';
+import { ClientSession, Filter, ObjectId, Sort } from 'mongodb';
 import { categories, products, profiles, stores } from '../db/collections.js';
 import { Product, ProductUnit } from '../types/database.js';
 import { ServiceError } from './serviceError.js';
@@ -131,7 +131,7 @@ export async function searchProducts(filters: ProductSearchFilters = {}): Promis
   }
 
   const total = await products().countDocuments(filter);
-  const sort =
+  const sort: Sort =
     filters.sortBy === 'price-low'
       ? { price: 1 as const, _id: 1 as const }
       : filters.sortBy === 'price-high'

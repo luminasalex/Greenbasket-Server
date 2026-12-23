@@ -335,8 +335,6 @@ export const adminProductListQuerySchema = z
         path: ['maxPrice'],
         message: 'Maximum price must be greater than or equal to minimum price',
       });
-
-export type AdminProductListQuery = z.infer<typeof adminProductListQuerySchema>;
     }
     if (
       query.minStock !== undefined &&
@@ -357,6 +355,7 @@ export type AdminProductListQuery = z.infer<typeof adminProductListQuerySchema>;
       });
     }
   });
+export type AdminProductListQuery = z.infer<typeof adminProductListQuerySchema>;
 
 export const managerProductCreateSchema = productFieldsSchema
   .omit({ storeId: true })
