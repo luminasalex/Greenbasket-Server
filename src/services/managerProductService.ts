@@ -1,4 +1,5 @@
 import { Filter, ObjectId, UpdateFilter } from 'mongodb';
+import { randomUUID } from 'node:crypto';
 import { categories, products, profiles, stores } from '../db/collections.js';
 import { Category, Product, Profile, Store } from '../types/database.js';
 import {
@@ -132,6 +133,15 @@ function createDefaultStore(): ManagerProductDataStore {
   };
 }
 
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 11000
+  );
+}
+
 function buildProductFilter(storeId: ObjectId, query: ManagerProductListQuery): Filter<Product> {
   const filter: Filter<Product> = { storeId };
   if (query.search) filter.$text = { $search: query.search };
@@ -258,7 +268,15 @@ export function createManagerProductService(
         createdAt: timestamp,
         updatedAt: timestamp,
       };
-      return store.createProduct(product);
+      try {
+        return await store.createProduct(product);
+      } catch (error) {
+        if (!isDuplicateKeyError(error)) throw error;
+        const uniqueSlug = `${product.slug}-${ownedStore._id!.toHexString().slice(-6)}-${randomUUID()
+          .replace(/-/g, '')
+          .slice(0, 8)}`;
+        return store.createProduct({ ...product, slug: uniqueSlug });
+      }
     },
 
     async updateProduct(

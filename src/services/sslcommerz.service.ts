@@ -125,31 +125,53 @@ function getRequiredEnvironmentValue(env: NodeJS.ProcessEnv, key: string): strin
   return value;
 }
 
-function getCallbackUrl(env: NodeJS.ProcessEnv, key: string): string {
+function getBaseUrl(env: NodeJS.ProcessEnv, key: 'CORS_ORIGIN' | 'BETTER_AUTH_URL'): string {
   const value = getRequiredEnvironmentValue(env, key);
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new ServiceError(`SSLCommerz callback configuration ${key} is invalid`, 503);
+    throw new ServiceError(`SSLCommerz callback base ${key} is invalid`, 503);
+  }
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (key === 'CORS_ORIGIN' && url.pathname !== '/')
+  ) {
+    throw new ServiceError(`SSLCommerz callback base ${key} must be a valid origin`, 503);
+  }
+  if (
+    url.pathname !== '/' &&
+    url.pathname !== ''
+  ) {
+    throw new ServiceError(`SSLCommerz callback base ${key} must not contain a path`, 503);
   }
   if (
     (url.protocol !== 'https:' && url.protocol !== 'http:') ||
     (env.NODE_ENV === 'production' && url.protocol !== 'https:')
   ) {
-    throw new ServiceError(`SSLCommerz callback configuration ${key} must use a valid URL`, 503);
+    throw new ServiceError(`SSLCommerz callback base ${key} must use HTTPS in production`, 503);
   }
-  return url.toString();
+  return url.origin;
+}
+
+function joinCallbackUrl(baseUrl: string, path: string): string {
+  return new URL(path, `${baseUrl.replace(/\/+$/, '')}/`).toString();
 }
 
 export function readSslCommerzConfig(env: NodeJS.ProcessEnv = process.env): SslCommerzConfig {
+  const clientBaseUrl = getBaseUrl(env, 'CORS_ORIGIN');
+  const serverBaseUrl = getBaseUrl(env, 'BETTER_AUTH_URL');
   return {
     storeId: getRequiredEnvironmentValue(env, 'SSLCZ_STORE_ID'),
     storePassword: getRequiredEnvironmentValue(env, 'SSLCZ_STORE_PASS'),
-    successUrl: getCallbackUrl(env, 'SSLCZ_SUCCESS_URL'),
-    failUrl: getCallbackUrl(env, 'SSLCZ_FAIL_URL'),
-    cancelUrl: getCallbackUrl(env, 'SSLCZ_CANCEL_URL'),
-    ipnUrl: getCallbackUrl(env, 'SSLCZ_IPN_URL'),
+    successUrl: joinCallbackUrl(clientBaseUrl, '/api/payment/success'),
+    failUrl: joinCallbackUrl(clientBaseUrl, '/api/payment/fail'),
+    cancelUrl: joinCallbackUrl(clientBaseUrl, '/api/payment/cancel'),
+    ipnUrl: joinCallbackUrl(serverBaseUrl, '/api/payments/ipn'),
   };
 }
 

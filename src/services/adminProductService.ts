@@ -1,4 +1,5 @@
 import { Filter, ObjectId, UpdateFilter } from 'mongodb';
+import { randomUUID } from 'node:crypto';
 import { categories, products, profiles, stores } from '../db/collections.js';
 import { Category, Product, Profile, Store } from '../types/database.js';
 import {
@@ -10,6 +11,7 @@ import {
 } from '../validators/schemas.js';
 import { ServiceError } from './serviceError.js';
 import { toObjectId } from './serviceValidation.js';
+import { validateFixedCategoryPair } from '../config/fixedCategories.js';
 
 export interface AdminProductDataStore {
   findProfile(id: ObjectId): Promise<Profile | null>;
@@ -150,14 +152,33 @@ export function createAdminProductService(dependencies: {
     async createProduct(adminId: ObjectId | string, input: unknown): Promise<Product> {
       await requireAdmin(adminId);
       const parsed = productSchema.parse(input);
+      if (!parsed.fixedCategorySlug || !parsed.fixedSubcategorySlug) {
+        throw new ServiceError('Fixed category and subcategory are required', 400);
+      }
+      const fixedCategory = validateFixedCategoryPair(
+        parsed.fixedCategorySlug,
+        parsed.fixedSubcategorySlug
+      );
+      if (!fixedCategory.valid) {
+        throw new ServiceError(fixedCategory.message, 400);
+      }
       await validateProductReferences(parsed.storeId, parsed.categoryId);
+      const storedProduct = toStoredProduct(parsed, now());
       try {
-        return await store.createProduct(toStoredProduct(parsed, now()));
+        return await store.createProduct(storedProduct);
       } catch (error) {
-        if (isDuplicateKeyError(error)) {
-          throw new ServiceError('A product with this slug already exists', 409);
+        if (!isDuplicateKeyError(error)) throw error;
+        const uniqueSlug = `${storedProduct.slug}-${storedProduct.storeId
+          .toHexString()
+          .slice(-6)}-${randomUUID().replace(/-/g, '').slice(0, 8)}`;
+        try {
+          return await store.createProduct({ ...storedProduct, slug: uniqueSlug });
+        } catch (retryError) {
+          if (isDuplicateKeyError(retryError)) {
+            throw new ServiceError('A product with this slug already exists', 409);
+          }
+          throw retryError;
         }
-        throw error;
       }
     },
 

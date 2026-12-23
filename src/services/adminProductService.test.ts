@@ -81,6 +81,8 @@ const productInput = (storeId: ObjectId, categoryId: ObjectId) => ({
   price: 4.5,
   stock: 12,
   unit: 'kg',
+  fixedCategorySlug: 'fruits',
+  fixedSubcategorySlug: 'fresh-fruits',
   storeId: storeId.toHexString(),
   categoryId: categoryId.toHexString(),
   images: ['https://images.example.test/apples.jpg'],

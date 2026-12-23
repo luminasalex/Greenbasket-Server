@@ -17,6 +17,8 @@ export interface ProductSearchFilters {
   isFeatured?: boolean;
   storeId?: ObjectId | string;
   categoryId?: ObjectId | string;
+  fixedCategorySlug?: string;
+  fixedSubcategorySlug?: string;
 }
 
 export interface StockRequest {
@@ -128,6 +130,12 @@ export async function searchProducts(filters: ProductSearchFilters = {}): Promis
       return emptySearchResult(page);
     }
     filter.categoryId = categoryId;
+  }
+  if (filters.fixedCategorySlug !== undefined) {
+    filter.fixedCategorySlug = filters.fixedCategorySlug;
+  }
+  if (filters.fixedSubcategorySlug !== undefined) {
+    filter.fixedSubcategorySlug = filters.fixedSubcategorySlug;
   }
 
   const total = await products().countDocuments(filter);

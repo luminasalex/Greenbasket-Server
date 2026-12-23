@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validateFixedCategoryPair } from '../config/fixedCategories.js';
 import { ObjectId } from 'mongodb';
 import { PAYMENT_PROVIDERS, PAYMENT_STATUSES } from '../types/database.js';
 
@@ -231,6 +232,8 @@ const productFieldsSchema = z.object({
     error: 'Unit is required',
   }),
   categoryId: ObjectIdSchema.optional(),
+  fixedCategorySlug: z.string().trim().min(1).optional(),
+  fixedSubcategorySlug: z.string().trim().min(1).optional(),
   storeId: ObjectIdSchema,
   images: z
     .array(ImageUrlSchema)
@@ -269,6 +272,33 @@ export const adminProductUpdateSchema = productFieldsSchema
   .partial()
   .strict()
   .superRefine((product, context) => {
+    if (
+      product.fixedCategorySlug !== undefined ||
+      product.fixedSubcategorySlug !== undefined
+    ) {
+      if (
+        product.fixedCategorySlug === undefined ||
+        product.fixedSubcategorySlug === undefined
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['fixedSubcategorySlug'],
+          message: 'Fixed category and subcategory must be provided together',
+        });
+      } else {
+        const fixedCategory = validateFixedCategoryPair(
+          product.fixedCategorySlug,
+          product.fixedSubcategorySlug
+        );
+        if (!fixedCategory.valid) {
+          context.addIssue({
+            code: 'custom',
+            path: ['fixedSubcategorySlug'],
+            message: fixedCategory.message,
+          });
+        }
+      }
+    }
     if (
       product.price !== undefined &&
       product.discountPrice !== undefined &&
@@ -359,8 +389,23 @@ export type AdminProductListQuery = z.infer<typeof adminProductListQuerySchema>;
 
 export const managerProductCreateSchema = productFieldsSchema
   .omit({ storeId: true })
+  .extend({
+    fixedCategorySlug: z.string().trim().min(1),
+    fixedSubcategorySlug: z.string().trim().min(1),
+  })
   .strict()
   .superRefine((product, context) => {
+    const fixedCategory = validateFixedCategoryPair(
+      product.fixedCategorySlug,
+      product.fixedSubcategorySlug
+    );
+    if (!fixedCategory.valid) {
+      context.addIssue({
+        code: 'custom',
+        path: ['fixedSubcategorySlug'],
+        message: fixedCategory.message,
+      });
+    }
     if (product.discountPrice !== undefined && product.discountPrice > product.price) {
       context.addIssue({
         code: 'custom',
@@ -401,6 +446,33 @@ export const managerProductUpdateSchema = productFieldsSchema
   .partial()
   .strict()
   .superRefine((product, context) => {
+    if (
+      product.fixedCategorySlug !== undefined ||
+      product.fixedSubcategorySlug !== undefined
+    ) {
+      if (
+        product.fixedCategorySlug === undefined ||
+        product.fixedSubcategorySlug === undefined
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['fixedSubcategorySlug'],
+          message: 'Fixed category and subcategory must be provided together',
+        });
+      } else {
+        const fixedCategory = validateFixedCategoryPair(
+          product.fixedCategorySlug,
+          product.fixedSubcategorySlug
+        );
+        if (!fixedCategory.valid) {
+          context.addIssue({
+            code: 'custom',
+            path: ['fixedSubcategorySlug'],
+            message: fixedCategory.message,
+          });
+        }
+      }
+    }
     if (
       product.price !== undefined &&
       product.discountPrice !== undefined &&
@@ -777,6 +849,28 @@ export const productSearchQuerySchema = z.object({
   isFeatured: z.coerce.boolean().optional(),
   storeId: ObjectIdSchema.optional(),
   categoryId: ObjectIdSchema.optional(),
+  fixedCategorySlug: z.string().trim().min(1).optional(),
+  fixedSubcategorySlug: z.string().trim().min(1).optional(),
+}).superRefine((query, context) => {
+  if (query.fixedSubcategorySlug && !query.fixedCategorySlug) {
+    context.addIssue({
+      code: 'custom',
+      path: ['fixedCategorySlug'],
+      message: 'Fixed category is required with subcategory',
+    });
+  }
+  if (query.fixedCategorySlug) {
+    const result = query.fixedSubcategorySlug
+      ? validateFixedCategoryPair(query.fixedCategorySlug, query.fixedSubcategorySlug)
+      : { valid: true as const };
+    if (!result.valid) {
+      context.addIssue({
+        code: 'custom',
+        path: ['fixedSubcategorySlug'],
+        message: result.message,
+      });
+    }
+  }
 });
 
 export type ProductSearchQuery = z.infer<typeof productSearchQuerySchema>;

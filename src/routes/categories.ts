@@ -7,6 +7,7 @@ import { categorySchema } from '../validators/schemas.js';
 const router = Router();
 
 router.get('/', asyncHandler(categoriesController.list));
+router.get('/fixed', asyncHandler(categoriesController.list));
 router.get('/:id', asyncHandler(categoriesController.getById));
 router.post('/', validate({ body: categorySchema }), asyncHandler(categoriesController.create));
 router.put('/:id', validate({ body: categorySchema }), asyncHandler(categoriesController.update));

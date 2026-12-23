@@ -89,6 +89,8 @@ export interface Product {
   sku?: string;
   unit: ProductUnit;
   categoryId?: ObjectId; // -> categories._id
+  fixedCategorySlug?: string;
+  fixedSubcategorySlug?: string;
   storeId: ObjectId; // -> stores._id
   images: ImageUrl[];
   isActive: boolean;

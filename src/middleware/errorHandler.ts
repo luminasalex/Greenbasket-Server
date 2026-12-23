@@ -30,8 +30,8 @@ export const errorHandler = (
   if ('code' in err && (err as ErrorResponse & { code?: number }).code === 11000) {
     res.status(409).json({
       success: false,
-      error: 'Duplicate key error',
-      message: 'A record with this value already exists',
+      error: 'This value already exists',
+      message: 'A record with this name or unique value already exists. Please choose a different name or identifier.',
     });
     return;
   }

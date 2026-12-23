@@ -203,6 +203,8 @@ function createProductInput(categoryId?: ObjectId) {
     price: 12.5,
     stock: 4,
     unit: 'kg',
+    fixedCategorySlug: 'fruits',
+    fixedSubcategorySlug: 'fresh-fruits',
     ...(categoryId ? { categoryId: categoryId.toHexString() } : {}),
     images: ['https://cdn.example.com/pear.png'],
     isActive: true,

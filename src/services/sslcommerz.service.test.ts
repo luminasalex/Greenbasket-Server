@@ -217,7 +217,7 @@ function createFetcher(body: unknown, calls: Array<{ url: string; init?: Request
   return fetcher;
 }
 
-test('sandbox configuration rejects missing credentials and non-HTTPS production callbacks', () => {
+test('sandbox configuration rejects missing credentials and invalid callback bases', () => {
   assert.throws(
     () => readSslCommerzConfig({ NODE_ENV: 'test' }),
     (error: unknown) => error instanceof ServiceError && error.statusCode === 503
@@ -228,13 +228,26 @@ test('sandbox configuration rejects missing credentials and non-HTTPS production
         NODE_ENV: 'production',
         SSLCZ_STORE_ID: 'sandbox-store',
         SSLCZ_STORE_PASS: 'sandbox-password',
-        SSLCZ_SUCCESS_URL: 'http://localhost/success',
-        SSLCZ_FAIL_URL: 'https://example.test/fail',
-        SSLCZ_CANCEL_URL: 'https://example.test/cancel',
-        SSLCZ_IPN_URL: 'https://example.test/ipn',
+         CORS_ORIGIN: 'http://localhost',
+         BETTER_AUTH_URL: 'https://api.example.test',
       }),
     (error: unknown) => error instanceof ServiceError && error.statusCode === 503
   );
+});
+
+test('sandbox callbacks are built from CORS_ORIGIN and BETTER_AUTH_URL', () => {
+  const result = readSslCommerzConfig({
+    NODE_ENV: 'development',
+    SSLCZ_STORE_ID: 'sandbox-store',
+    SSLCZ_STORE_PASS: 'sandbox-password',
+    CORS_ORIGIN: 'http://localhost:3000/',
+    BETTER_AUTH_URL: 'http://localhost:4000/',
+  });
+
+  assert.equal(result.successUrl, 'http://localhost:3000/api/payment/success');
+  assert.equal(result.failUrl, 'http://localhost:3000/api/payment/fail');
+  assert.equal(result.cancelUrl, 'http://localhost:3000/api/payment/cancel');
+  assert.equal(result.ipnUrl, 'http://localhost:4000/api/payments/ipn');
 });
 
 test('initiation uses owned pending order data and only contacts the fixed sandbox endpoint', async () => {
