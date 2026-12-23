@@ -117,6 +117,49 @@ test('productSchema still rejects discountPrice above price and non-HTTP(S) imag
   assert.equal(isValid(productSchema, { ...base, images: ['/local/path.png'] }), false);
 });
 
+test('product schemas require one to five image URLs', () => {
+  const product = {
+    name: 'Apple',
+    slug: 'apple',
+    price: 10,
+    stock: 5,
+    unit: 'kg',
+    images: ['https://cdn.example.com/apple.png'],
+    isActive: true,
+    isFeatured: false,
+  };
+  assert.equal(isValid(productSchema, { ...product, storeId: '000000000000000000000000' }), true);
+  assert.equal(
+    isValid(productSchema, {
+      ...product,
+      images: [],
+      storeId: '000000000000000000000000',
+    }),
+    false
+  );
+  assert.equal(
+    isValid(managerProductCreateSchema, {
+      ...product,
+      images: Array.from({ length: 5 }, (_, index) => `https://cdn.example.com/${index}.png`),
+    }),
+    true
+  );
+  assert.equal(
+    isValid(managerProductCreateSchema, {
+      ...product,
+      images: Array.from({ length: 6 }, (_, index) => `https://cdn.example.com/${index}.png`),
+    }),
+    false
+  );
+  assert.equal(isValid(managerProductUpdateSchema, { images: [] }), false);
+  assert.equal(
+    isValid(managerProductUpdateSchema, {
+      images: Array.from({ length: 6 }, (_, index) => `https://cdn.example.com/${index}.png`),
+    }),
+    false
+  );
+});
+
 test('orderItemSchema rejects NaN and Infinity price/total', () => {
   const base = {
     productId: '000000000000000000000000',

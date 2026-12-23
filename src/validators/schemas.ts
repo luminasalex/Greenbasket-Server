@@ -232,7 +232,11 @@ const productFieldsSchema = z.object({
   }),
   categoryId: ObjectIdSchema.optional(),
   storeId: ObjectIdSchema,
-  images: z.array(ImageUrlSchema).default([]),
+  images: z
+    .array(ImageUrlSchema)
+    .min(1, 'At least one product image is required')
+    .max(5, 'A product can have at most 5 images')
+    .default([]),
   isActive: z.boolean({ error: 'isActive is required' }),
   isFeatured: z.boolean({ error: 'isFeatured is required' }),
   weight: z
@@ -295,7 +299,13 @@ export const managerCategoryCatalogAddSchema = z
 
 export const managerProductUpdateSchema = productFieldsSchema
   .omit({ storeId: true, stock: true })
-  .extend({ images: z.array(ImageUrlSchema).optional() })
+  .extend({
+    images: z
+      .array(ImageUrlSchema)
+      .min(1, 'At least one product image is required')
+      .max(5, 'A product can have at most 5 images')
+      .optional(),
+  })
   .partial()
   .strict()
   .superRefine((product, context) => {
